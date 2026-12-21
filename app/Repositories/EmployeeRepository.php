@@ -67,11 +67,11 @@ class EmployeeRepository
         }
 
         if (! empty($filters['joining_from'])) {
-            $query->whereDate('joining_date', '>=', $filters['joining_from']);
+            $query->where('joining_date', '>=', $filters['joining_from']);
         }
 
         if (! empty($filters['joining_to'])) {
-            $query->whereDate('joining_date', '<=', $filters['joining_to']);
+            $query->where('joining_date', '<=', $filters['joining_to']);
         }
 
         if (! empty($filters['trashed'])) {

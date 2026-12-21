@@ -8,6 +8,8 @@ use App\Models\{Client, Lead, LeadActivity, LeadFollowup, LeadStageHistory, Lead
 use App\Services\NotificationService;
 
 use Illuminate\Http\{Request, RedirectResponse};
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -43,10 +45,10 @@ class LeadController extends Controller
         }
 
         if ($request->filled('from_date')) {
-            $query->whereDate('created_at', '>=', $request->from_date);
+            $query->where('created_at', '>=', Carbon::parse($request->from_date)->startOfDay());
         }
         if ($request->filled('to_date')) {
-            $query->whereDate('created_at', '<=', $request->to_date);
+            $query->where('created_at', '<=', Carbon::parse($request->to_date)->endOfDay());
         }
 
         if ($request->filled('search')) {
@@ -845,18 +847,21 @@ class LeadController extends Controller
 
     private function statuses(): array
     {
-        return LeadStatus::where('is_active', 1)->orderBy('sort_order')->pluck('name', 'slug')->all();
+        return $this->statusList()->pluck('name', 'slug')->all();
     }
 
     private function statusList()
     {
-        cache()->forget('lead_statuses_active');
-        return LeadStatus::where('is_active', 1)->orderBy('sort_order')->get(['slug', 'name', 'color']);
+        return Cache::remember(
+            'lead_statuses_active',
+            300,
+            fn () => LeadStatus::where('is_active', 1)->orderBy('sort_order')->get()
+        );
     }
 
     private function statusSlugs(): array
     {
-        return LeadStatus::where('is_active', 1)->pluck('slug')->all();
+        return $this->statusList()->pluck('slug')->all();
     }
 
     private function stage(string $status): string
@@ -1027,10 +1032,10 @@ class LeadController extends Controller
         }
 
         if ($request->filled('from_date')) {
-            $query->whereDate('created_at', '>=', $request->from_date);
+            $query->where('created_at', '>=', Carbon::parse($request->from_date)->startOfDay());
         }
         if ($request->filled('to_date')) {
-            $query->whereDate('created_at', '<=', $request->to_date);
+            $query->where('created_at', '<=', Carbon::parse($request->to_date)->endOfDay());
         }
 
         if ($request->filled('search')) {
@@ -1099,10 +1104,10 @@ class LeadController extends Controller
         }
 
             if ($request->filled('from_date')) {
-                $query->whereDate('created_at', '>=', $request->from_date);
+                $query->where('created_at', '>=', Carbon::parse($request->from_date)->startOfDay());
             }
             if ($request->filled('to_date')) {
-                $query->whereDate('created_at', '<=', $request->to_date);
+                $query->where('created_at', '<=', Carbon::parse($request->to_date)->endOfDay());
             }
 
             if ($request->filled('search')) {

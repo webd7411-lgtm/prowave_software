@@ -24,12 +24,11 @@ class ReportsController extends Controller
 
     public function leadConversion(Request $request): View
     {
-        $from = $request->date('from') ?? now()->startOfYear();
-        $to = $request->date('to') ?? now()->endOfDay();
+        $from = ($request->date('from') ?? now()->startOfYear())->startOfDay();
+        $to = ($request->date('to') ?? now()->endOfDay())->endOfDay();
 
         $totals = Lead::query()
-            ->whereDate('created_at', '>=', $from)
-            ->whereDate('created_at', '<=', $to)
+            ->whereBetween('created_at', [$from, $to])
             ->selectRaw('count(*) as total')
             ->selectRaw("count(case when status in ('won','converted') then 1 end) as won")
             ->selectRaw("count(case when status = 'lost' then 1 end) as lost")
@@ -37,8 +36,7 @@ class ReportsController extends Controller
             ->first();
 
         $monthly = Lead::query()
-            ->whereDate('created_at', '>=', $from)
-            ->whereDate('created_at', '<=', $to)
+            ->whereBetween('created_at', [$from, $to])
             ->selectRaw("DATE_FORMAT(created_at, '%Y-%m') as month")
             ->selectRaw('count(*) as total')
             ->selectRaw("count(case when status in ('won','converted') then 1 end) as won")
@@ -47,8 +45,7 @@ class ReportsController extends Controller
             ->get();
 
         $ownerPerformance = Lead::query()
-            ->whereDate('created_at', '>=', $from)
-            ->whereDate('created_at', '<=', $to)
+            ->whereBetween('created_at', [$from, $to])
             ->with('owner:id,name')
             ->selectRaw('owner_id, count(*) as total')
             ->selectRaw("count(case when status in ('won','converted') then 1 end) as won")
@@ -65,12 +62,11 @@ class ReportsController extends Controller
 
     public function leadSources(Request $request): View
     {
-        $from = $request->date('from') ?? now()->startOfYear();
-        $to = $request->date('to') ?? now()->endOfDay();
+        $from = ($request->date('from') ?? now()->startOfYear())->startOfDay();
+        $to = ($request->date('to') ?? now()->endOfDay())->endOfDay();
 
         $sources = Lead::query()
-            ->whereDate('created_at', '>=', $from)
-            ->whereDate('created_at', '<=', $to)
+            ->whereBetween('created_at', [$from, $to])
             ->selectRaw('source, count(*) as total')
             ->selectRaw("count(case when status in ('won','converted') then 1 end) as won")
             ->selectRaw("count(case when status = 'lost' then 1 end) as lost")
@@ -85,8 +81,8 @@ class ReportsController extends Controller
 
     public function clientRevenue(Request $request): View
     {
-        $from = $request->date('from') ?? now()->startOfYear();
-        $to = $request->date('to') ?? now()->endOfDay();
+        $from = ($request->date('from') ?? now()->startOfYear())->startOfDay();
+        $to = ($request->date('to') ?? now()->endOfDay())->endOfDay();
 
         $clients = Client::query()
             ->withCount(['invoices as invoice_count'])
@@ -121,10 +117,10 @@ class ReportsController extends Controller
                 ->whereColumn('paid_amount', '<', 'total');
 
             if ($label === 'current') {
-                $query->whereDate('due_date', '>=', now()->toDateString());
+                $query->where('due_date', '>=', now()->toDateString());
             } else {
-                $query->whereDate('due_date', '<', now()->toDateString());
-                $query->whereDate('due_date', '>=', now()->subDays($max)->toDateString());
+                $query->where('due_date', '<', now()->toDateString());
+                $query->where('due_date', '>=', now()->subDays($max)->toDateString());
             }
 
             $aging->push([
@@ -145,10 +141,10 @@ class ReportsController extends Controller
                 }
                 [$min, $max] = $buckets[$key];
                 if ($key === 'current') {
-                    $q->whereDate('due_date', '>=', now()->toDateString());
+                    $q->where('due_date', '>=', now()->toDateString());
                 } else {
-                    $q->whereDate('due_date', '<', now()->toDateString());
-                    $q->whereDate('due_date', '>=', now()->subDays($max)->toDateString());
+                    $q->where('due_date', '<', now()->toDateString());
+                    $q->where('due_date', '>=', now()->subDays($max)->toDateString());
                 }
             })
             ->orderBy('due_date')
@@ -215,8 +211,8 @@ class ReportsController extends Controller
     public function export(Request $request): StreamedResponse
     {
         $report = $request->string('report')->toString();
-        $from = $request->date('from') ?? now()->startOfYear();
-        $to = $request->date('to') ?? now()->endOfDay();
+        $from = ($request->date('from') ?? now()->startOfYear())->startOfDay();
+        $to = ($request->date('to') ?? now()->endOfDay())->endOfDay();
 
         $filename = "{$report}-report.csv";
         $headers = [
@@ -245,8 +241,7 @@ class ReportsController extends Controller
         fputcsv($handle, ['Month', 'Total Leads', 'Won/Converted', 'Lost', 'Conversion %']);
 
         Lead::query()
-            ->whereDate('created_at', '>=', $from)
-            ->whereDate('created_at', '<=', $to)
+            ->whereBetween('created_at', [$from, $to])
             ->selectRaw("DATE_FORMAT(created_at, '%Y-%m') as month")
             ->selectRaw('count(*) as total')
             ->selectRaw("count(case when status in ('won','converted') then 1 end) as won")
@@ -265,8 +260,7 @@ class ReportsController extends Controller
         fputcsv($handle, ['Source', 'Total Leads', 'Won', 'Lost', 'Conversion %']);
 
         Lead::query()
-            ->whereDate('created_at', '>=', $from)
-            ->whereDate('created_at', '<=', $to)
+            ->whereBetween('created_at', [$from, $to])
             ->selectRaw('source, count(*) as total')
             ->selectRaw("count(case when status in ('won','converted') then 1 end) as won")
             ->selectRaw("count(case when status = 'lost' then 1 end) as lost")

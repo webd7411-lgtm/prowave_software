@@ -41,11 +41,11 @@ class DailyUpdateRepository
         }
 
         if (! empty($filters['from'])) {
-            $query->whereDate('date', '>=', $filters['from']);
+            $query->where('date', '>=', $filters['from']);
         }
 
         if (! empty($filters['to'])) {
-            $query->whereDate('date', '<=', $filters['to']);
+            $query->where('date', '<=', $filters['to']);
         }
     }
 }

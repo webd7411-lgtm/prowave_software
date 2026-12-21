@@ -126,17 +126,24 @@ class DashboardController extends Controller
         ];
 
         // Attendance overview — derived from real attendance records
-        $presentToday = \App\Models\Attendance::whereDate('date', $now->toDateString())
-            ->where('status', 'present')->count();
-        $absentToday = \App\Models\Attendance::whereDate('date', $now->toDateString())
-            ->where('status', 'absent')->count();
-        $lateToday = \App\Models\Attendance::whereDate('date', $now->toDateString())
-            ->where('status', 'late')->count();
-        $onLeave = \App\Models\LeaveRequest::where('status', 'approved')
-            ->where('start_date', '<=', $now->toDateString())
-            ->where('end_date', '>=', $now->toDateString())->count();
+        $today = $now->toDateString();
+        $attendanceAgg = \App\Models\Attendance::query()
+            ->where('date', $today)
+            ->selectRaw(
+                "SUM(CASE WHEN status = 'present' THEN 1 ELSE 0 END) as present_count,
+                SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END) as absent_count,
+                SUM(CASE WHEN status = 'late' THEN 1 ELSE 0 END) as late_count"
+            )
+            ->first();
 
-        $totalStaff = User::where('status', UserStatus::Active->value)->count();
+        $presentToday = (int) ($attendanceAgg->present_count ?? 0);
+        $absentToday = (int) ($attendanceAgg->absent_count ?? 0);
+        $lateToday = (int) ($attendanceAgg->late_count ?? 0);
+        $onLeave = \App\Models\LeaveRequest::where('status', 'approved')
+            ->where('start_date', '<=', $today)
+            ->where('end_date', '>=', $today)->count();
+
+        $totalStaff = $stats['active_users'];
 
         $attendance = [
             'present' => $presentToday,

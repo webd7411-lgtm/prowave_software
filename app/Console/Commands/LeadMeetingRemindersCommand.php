@@ -30,23 +30,58 @@ class LeadMeetingRemindersCommand extends Command
     public function handle()
     {
         $now = now('Asia/Karachi');
+        $yesterday = $now->copy()->subDay()->toDateString();
+        $tomorrow = $now->copy()->addDay()->toDateString();
 
-        // Fetch pending or scheduled follow-ups with reminder enabled
+        // Only follow-ups around today can be within the reminder window.
+        // Loading every pending follow-up on each poll was a major slowdown.
         $followups = LeadFollowup::with(['lead.owner'])
             ->where('reminder', true)
             ->whereIn('status', ['scheduled', 'pending'])
+            ->whereBetween('follow_up_date', [$yesterday, $tomorrow])
             ->get();
+
+        if ($followups->isEmpty()) {
+            $this->info('Successfully sent 0 meeting reminders.');
+
+            return Command::SUCCESS;
+        }
+
+        $ns = app(NotificationService::class);
+        $targetRoles = ['Sales Manager', 'Sales Executive', 'Administrator', 'Super Admin'];
+        $managers = User::query()->active()
+            ->whereHas('roles', fn ($q) => $q->whereIn('name', $targetRoles))
+            ->get();
+
+        $relatedUserIds = $followups
+            ->flatMap(fn ($f) => array_filter([$f->assigned_to, $f->created_by, $f->lead?->owner_id]))
+            ->unique()
+            ->values()
+            ->all();
+        $users = User::query()->whereIn('id', $relatedUserIds)->get()->keyBy('id');
 
         $remindedCount = 0;
 
         foreach ($followups as $followup) {
             $lead = $followup->lead;
-            if (!$lead) {
+            if (! $lead) {
                 continue;
             }
 
             $dateStr = $followup->follow_up_date->format('Y-m-d');
             $timeStr = $followup->follow_up_time;
+
+            $recipients = collect($managers);
+            if ($lead->owner_id && ($owner = $lead->owner)) {
+                $recipients->push($owner);
+            }
+            if ($followup->assigned_to && ($assignee = $users->get($followup->assigned_to))) {
+                $recipients->push($assignee);
+            }
+            if ($followup->created_by && ($creator = $users->get($followup->created_by))) {
+                $recipients->push($creator);
+            }
+            $recipients = $recipients->unique('id');
 
             // ── Case 1: Date Only (Time is null/empty) ───────────────────────
             if (empty($timeStr)) {
@@ -59,23 +94,6 @@ class LeadMeetingRemindersCommand extends Command
                     $typeLabel = $followup->type === 'meeting' ? 'Meeting' : 'Call';
                     $title = "Today's {$typeLabel} Reminder — " . $lead->company_name;
                     $msg = "{$typeLabel} scheduled for today ({$when})\nBusiness: {$lead->company_name}\nContact: " . ($contactDetails ?: 'N/A') . "\nLead Owner: {$ownerName}";
-
-                    $ns = app(NotificationService::class);
-
-                    $targetRoles = ['Sales Manager', 'Sales Executive', 'Administrator', 'Super Admin'];
-                    $managers = User::query()->active()->whereHas('roles', fn ($q) => $q->whereIn('name', $targetRoles))->get();
-
-                    $recipients = collect($managers);
-                    if ($lead->owner_id && ($owner = User::find($lead->owner_id))) {
-                        $recipients->push($owner);
-                    }
-                    if ($followup->assigned_to && ($assignee = User::find($followup->assigned_to))) {
-                        $recipients->push($assignee);
-                    }
-                    if ($followup->created_by && ($creator = User::find($followup->created_by))) {
-                        $recipients->push($creator);
-                    }
-                    $recipients = $recipients->unique('id');
 
                     $ns->sendMany($recipients, $title, $msg, [
                         'category' => $followup->type === 'meeting' ? 'meeting' : 'followup',
@@ -131,32 +149,6 @@ class LeadMeetingRemindersCommand extends Command
                 $typeLabel = $followup->type === 'meeting' ? 'Meeting' : 'Call';
                 $title = "Reminder: {$typeLabel} {$titleText} — " . $lead->company_name;
                 $msg = "{$typeLabel} scheduled for {$when}\nBusiness: {$lead->company_name}\nContact: " . ($contactDetails ?: 'N/A') . "\nLead Owner: {$ownerName}";
-
-                $ns = app(NotificationService::class);
-
-                $targetRoles = ['Sales Manager', 'Sales Executive', 'Administrator', 'Super Admin'];
-                $managers = User::query()->active()->whereHas('roles', fn ($q) => $q->whereIn('name', $targetRoles))->get();
-
-                $recipients = collect($managers);
-                if ($lead->owner_id) {
-                    $owner = User::find($lead->owner_id);
-                    if ($owner) {
-                        $recipients->push($owner);
-                    }
-                }
-                if ($followup->assigned_to) {
-                    $assignee = User::find($followup->assigned_to);
-                    if ($assignee) {
-                        $recipients->push($assignee);
-                    }
-                }
-                if ($followup->created_by) {
-                    $creator = User::find($followup->created_by);
-                    if ($creator) {
-                        $recipients->push($creator);
-                    }
-                }
-                $recipients = $recipients->unique('id');
 
                 $ns->sendMany($recipients, $title, $msg, [
                     'category' => $followup->type === 'meeting' ? 'meeting' : 'followup',

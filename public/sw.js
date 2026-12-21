@@ -1,5 +1,5 @@
 // Prowave PWA Service Worker
-const CACHE_NAME = 'prowave-v1';
+const CACHE_NAME = 'prowave-v2';
 const OFFLINE_URL = '/offline.html';
 
 // Assets to precache
@@ -9,6 +9,14 @@ const PRECACHE_ASSETS = [
     '/images/icons/icon-192x192.png',
     '/images/icons/icon-512x512.png'
 ];
+
+const STATIC_PATH_PREFIXES = ['/assets/', '/images/', '/fonts/', '/build/', '/downloads/'];
+const STATIC_EXTENSIONS = /\.(css|js|woff2?|ttf|otf|eot|png|jpe?g|webp|gif|svg|ico)$/i;
+
+function isStaticAsset(url) {
+    return STATIC_PATH_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))
+        || STATIC_EXTENSIONS.test(url.pathname);
+}
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
@@ -35,27 +43,46 @@ self.addEventListener('activate', (event) => {
     );
 });
 
-// Network-first strategy: ERP needs real-time data, fallback to offline only when no network
 self.addEventListener('fetch', (event) => {
     // Only handle GET requests and http/https schemes
     if (event.request.method !== 'GET' || !event.request.url.startsWith('http')) {
         return;
     }
 
-    // For navigation (HTML page visits)
+    const url = new URL(event.request.url);
+
+    // HTML navigations: always network-first so ERP data is fresh.
     if (event.request.mode === 'navigate') {
         event.respondWith(
-            fetch(event.request).catch(() => {
-                return caches.match(OFFLINE_URL);
-            })
+            fetch(event.request).catch(() => caches.match(OFFLINE_URL))
         );
         return;
     }
 
-    // For static images/assets: network first, then cache
-    event.respondWith(
-        fetch(event.request).catch(() => {
-            return caches.match(event.request);
-        })
-    );
+    // Static assets (CSS, JS, fonts, images): cache-first with background
+    // revalidation. Makes repeat page loads much faster on slow connections.
+    if (url.origin === self.location.origin && isStaticAsset(url)) {
+        event.respondWith(
+            caches.open(CACHE_NAME).then((cache) =>
+                cache.match(event.request).then((cached) => {
+                    const network = fetch(event.request).then((response) => {
+                        if (response && response.ok) {
+                            cache.put(event.request, response.clone());
+                        }
+                        return response;
+                    }).catch(() => cached);
+
+                    if (cached) {
+                        event.waitUntil(network.catch(() => {}));
+                        return cached;
+                    }
+
+                    return network;
+                })
+            )
+        );
+        return;
+    }
+
+    // Dynamic requests (notifications, search, forms): network only, never cache.
 });

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\{Client, Invoice, Lead, LeadFollowup, LeadStatus, Payment, User};
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
 class CrmDashboardController extends Controller
@@ -58,8 +59,12 @@ class CrmDashboardController extends Controller
             $leadQuery->where('created_at', '<=', $toDate);
         }
 
-        // Fetch dynamic statuses from LeadStatus table
-        $activeStatuses = LeadStatus::where('is_active', 1)->orderBy('sort_order')->get();
+        // Fetch dynamic statuses from LeadStatus table (cached for 5 minutes)
+        $activeStatuses = Cache::remember(
+            'lead_statuses_active',
+            300,
+            fn () => LeadStatus::where('is_active', 1)->orderBy('sort_order')->get()
+        );
 
         // Calculate dynamic counts by status
         $statusCounts = (clone $leadQuery)
@@ -98,7 +103,7 @@ class CrmDashboardController extends Controller
         }
 
         $pendingFollowups = (clone $followupQuery)->where('status', 'pending')->count();
-        $overdueFollowups = (clone $followupQuery)->where('status', 'pending')->whereDate('follow_up_date', '<', today())->count();
+        $overdueFollowups = (clone $followupQuery)->where('status', 'pending')->where('follow_up_date', '<', today()->toDateString())->count();
 
         // Client count for this scope
         $clientQuery = Client::query();
@@ -142,7 +147,7 @@ class CrmDashboardController extends Controller
         $recentFollowups = (clone $followupQuery)
             ->with(['lead', 'assignee'])
             ->orderBy('follow_up_date', 'asc')
-            ->whereDate('follow_up_date', '>=', today())
+            ->where('follow_up_date', '>=', today()->toDateString())
             ->limit(6)
             ->get();
 

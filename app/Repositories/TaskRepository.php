@@ -56,7 +56,7 @@ class TaskRepository
     {
         DailyTask::whereIn('status', [TaskStatus::Pending->value, TaskStatus::InProgress->value, TaskStatus::OnHold->value])
             ->whereNotNull('deadline')
-            ->whereDate('deadline', '<', now()->toDateString())
+            ->where('deadline', '<', now()->startOfDay())
             ->update(['status' => TaskStatus::Overdue->value]);
     }
 }

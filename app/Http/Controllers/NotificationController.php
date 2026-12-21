@@ -6,6 +6,7 @@ use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
 class NotificationController extends Controller
@@ -20,7 +21,7 @@ class NotificationController extends Controller
             } elseif ($request->string('filter')->toString() === 'read') {
                 $query->whereNotNull('read_at');
             } elseif ($request->string('filter')->toString() === 'sent') {
-                $query->whereDate('created_at', today());
+                $query->whereBetween('created_at', [today()->startOfDay(), today()->endOfDay()]);
             }
         }
 
@@ -86,10 +87,14 @@ class NotificationController extends Controller
             session()->save();
         }
 
-        try {
-            \Illuminate\Support\Facades\Artisan::call('leads:meeting-reminders');
-        } catch (\Throwable $e) {
-            // best-effort reminder check
+        // Reminder checks are also scheduled every minute. Throttle the inline
+        // fallback so polling users don't each trigger the full command.
+        if (Cache::add('leads:meeting-reminders:throttle', now()->timestamp, 60)) {
+            try {
+                \Illuminate\Support\Facades\Artisan::call('leads:meeting-reminders');
+            } catch (\Throwable $e) {
+                // best-effort reminder check
+            }
         }
 
         $notifications = auth()->user()->notifications()

@@ -108,13 +108,30 @@ class FinanceService
      */
     public function getMonthlyChart(): array
     {
+        $start = now()->subMonths(11)->startOfMonth()->toDateString();
+        $end = now()->endOfMonth()->toDateString();
+
+        $incomeByMonth = IncomeRecord::query()
+            ->whereBetween('income_date', [$start, $end])
+            ->selectRaw("DATE_FORMAT(income_date, '%Y-%m') as ym, SUM(amount) as total")
+            ->groupBy('ym')
+            ->pluck('total', 'ym');
+
+        $expensesByMonth = Expense::query()
+            ->where('status', '!=', 'rejected')
+            ->whereBetween('expense_date', [$start, $end])
+            ->selectRaw("DATE_FORMAT(expense_date, '%Y-%m') as ym, SUM(amount) as total")
+            ->groupBy('ym')
+            ->pluck('total', 'ym');
+
         $months = [];
         for ($i = 11; $i >= 0; $i--) {
             $d = now()->subMonths($i);
+            $key = $d->format('Y-m');
             $months[] = [
                 'label'    => $d->format('M Y'),
-                'income'   => (float) IncomeRecord::whereYear('income_date', $d->year)->whereMonth('income_date', $d->month)->sum('amount'),
-                'expenses' => (float) Expense::where('status', '!=', 'rejected')->whereYear('expense_date', $d->year)->whereMonth('expense_date', $d->month)->sum('amount'),
+                'income'   => (float) ($incomeByMonth[$key] ?? 0),
+                'expenses' => (float) ($expensesByMonth[$key] ?? 0),
             ];
         }
         return $months;

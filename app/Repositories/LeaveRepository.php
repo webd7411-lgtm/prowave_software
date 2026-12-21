@@ -41,11 +41,11 @@ class LeaveRepository
         }
 
         if (! empty($filters['from'])) {
-            $query->whereDate('start_date', '>=', $filters['from']);
+            $query->where('start_date', '>=', $filters['from']);
         }
 
         if (! empty($filters['to'])) {
-            $query->whereDate('end_date', '<=', $filters['to']);
+            $query->where('end_date', '<=', $filters['to']);
         }
     }
 }

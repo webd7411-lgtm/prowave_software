@@ -27,13 +27,13 @@ class ManagementController extends Controller
         $today = now()->toDateString();
 
         $totalEmployees = User::query()->active()->count();
-        $attendanceToday = Attendance::query()->whereDate('date', $today)->where('status', 'present')->count();
+        $attendanceToday = Attendance::query()->where('date', $today)->where('status', 'present')->count();
 
         $totalClients = Client::query()->count();
-        $newLeads = Lead::query()->whereDate('created_at', '>=', $monthStart)->count();
-        $leadsTotal = max(Lead::query()->whereDate('created_at', '>=', now()->startOfYear())->count(), 1);
+        $newLeads = Lead::query()->where('created_at', '>=', $monthStart)->count();
+        $leadsTotal = max(Lead::query()->where('created_at', '>=', now()->startOfYear())->count(), 1);
         $leadsWon = Lead::query()
-            ->whereDate('created_at', '>=', now()->startOfYear())
+            ->where('created_at', '>=', now()->startOfYear())
             ->whereIn('status', ['won', 'converted'])
             ->count();
         $leadConversion = round(($leadsWon / $leadsTotal) * 100, 1);
@@ -44,10 +44,10 @@ class ManagementController extends Controller
         $overdueTasks = DailyTask::query()->where('status', 'overdue')->count();
 
         $monthlyRevenue = (float) Payment::query()
-            ->whereDate('payment_date', '>=', $monthStart)
+            ->where('payment_date', '>=', $monthStart)
             ->sum('amount');
         $monthlyExpenses = (float) Expense::query()
-            ->whereDate('expense_date', '>=', $monthStart)
+            ->where('expense_date', '>=', $monthStart)
             ->whereIn('status', ['approved', 'paid'])
             ->sum('amount');
         $netProfit = $monthlyRevenue - $monthlyExpenses;
@@ -90,7 +90,7 @@ class ManagementController extends Controller
             ->take(8);
 
         $revenueTrend = Payment::query()
-            ->whereDate('payment_date', '>=', now()->subMonths(5)->startOfMonth())
+            ->where('payment_date', '>=', now()->subMonths(5)->startOfMonth())
             ->selectRaw("DATE_FORMAT(payment_date, '%Y-%m') as month")
             ->selectRaw('SUM(amount) as total')
             ->groupBy('month')
@@ -99,7 +99,7 @@ class ManagementController extends Controller
             ->mapWithKeys(fn ($r) => [$r->month => (float) $r->total]);
 
         $expenseTrend = Expense::query()
-            ->whereDate('expense_date', '>=', now()->subMonths(5)->startOfMonth())
+            ->where('expense_date', '>=', now()->subMonths(5)->startOfMonth())
             ->whereIn('status', ['approved', 'paid'])
             ->selectRaw("DATE_FORMAT(expense_date, '%Y-%m') as month")
             ->selectRaw('SUM(amount) as total')

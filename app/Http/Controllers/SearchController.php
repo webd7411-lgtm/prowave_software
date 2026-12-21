@@ -81,7 +81,7 @@ class SearchController extends Controller
 
         if ($request->user()->can('projects.view')) {
             $groups->push($this->group('Projects', 'bi-folder-symlink', 'text-indigo',
-                Project::query()->where(function ($q) use ($term) {
+                Project::query()->with('client')->where(function ($q) use ($term) {
                     $q->where('name', 'like', "%{$term}%")
                         ->orWhere('project_code', 'like', "%{$term}%");
                 })->limit(5)->get()->map(fn ($p) => [

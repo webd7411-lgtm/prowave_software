@@ -18,7 +18,7 @@ class AttendanceService
         $now = $now ?? now();
         $date = $now->toDateString();
 
-        $existing = Attendance::where('employee_id', $employee->id)->whereDate('date', $date)->first();
+        $existing = Attendance::where('employee_id', $employee->id)->where('date', $date)->first();
 
         if ($existing) {
             return ['success' => false, 'message' => 'You already checked in today.', 'attendance' => $existing];
@@ -52,7 +52,7 @@ class AttendanceService
         $now = $now ?? now();
         $date = $now->toDateString();
 
-        $attendance = Attendance::where('employee_id', $employee->id)->whereDate('date', $date)->first();
+        $attendance = Attendance::where('employee_id', $employee->id)->where('date', $date)->first();
 
         if (! $attendance) {
             return ['success' => false, 'message' => 'You have not checked in today yet.', 'attendance' => null];
@@ -158,7 +158,7 @@ class AttendanceService
 
         $totalStaff = User::whereNotNull('employee_id')->where('employee_status', 'active')->count();
 
-        $records = Attendance::whereDate('date', $date)->get();
+        $records = Attendance::where('date', $date)->get();
 
         $summary = [
             'present' => $records->whereIn('status', [AttendanceStatus::Present->value, AttendanceStatus::Late->value])->count(),

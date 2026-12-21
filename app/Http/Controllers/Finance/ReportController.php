@@ -27,15 +27,27 @@ class ReportController extends Controller
         $netProfit     = $totalIncome - $totalExpenses;
         $profitPct     = $totalIncome > 0 ? round(($netProfit / $totalIncome) * 100, 2) : 0;
 
-        // Monthly breakdown
+        // Monthly breakdown (2 grouped queries instead of 2 per month)
+        $incomeByMonth = IncomeRecord::whereBetween('income_date', [$from, $to])
+            ->selectRaw("DATE_FORMAT(income_date, '%Y-%m') as ym, SUM(amount) as total")
+            ->groupBy('ym')
+            ->pluck('total', 'ym');
+
+        $expensesByMonth = Expense::where('status', '!=', 'rejected')
+            ->whereBetween('expense_date', [$from, $to])
+            ->selectRaw("DATE_FORMAT(expense_date, '%Y-%m') as ym, SUM(amount) as total")
+            ->groupBy('ym')
+            ->pluck('total', 'ym');
+
         $monthly = [];
         $start = \Carbon\Carbon::parse($from)->startOfMonth();
         $end   = \Carbon\Carbon::parse($to)->endOfMonth();
         while ($start->lte($end)) {
+            $key = $start->format('Y-m');
             $monthly[] = [
                 'label'    => $start->format('M Y'),
-                'income'   => (float) IncomeRecord::whereYear('income_date', $start->year)->whereMonth('income_date', $start->month)->sum('amount'),
-                'expenses' => (float) Expense::where('status', '!=', 'rejected')->whereYear('expense_date', $start->year)->whereMonth('expense_date', $start->month)->sum('amount'),
+                'income'   => (float) ($incomeByMonth[$key] ?? 0),
+                'expenses' => (float) ($expensesByMonth[$key] ?? 0),
             ];
             $start->addMonth();
         }
@@ -80,13 +92,14 @@ class ReportController extends Controller
     {
         $projects = Project::with(['client'])
             ->withSum('expenses as total_expenses', 'amount')
+            ->withSum(['invoices as total_invoiced' => fn ($q) => $q->where('status', '!=', 'draft')], 'total')
+            ->withSum(['invoices as raw_received' => fn ($q) => $q->where('status', '!=', 'draft')], 'paid_amount')
             ->latest()
             ->paginate(20);
 
         $projects->getCollection()->transform(function (Project $project) {
-            $invoices = Invoice::where('project_id', $project->id)->where('status', '!=', 'draft')->get();
-            $project->total_invoiced = (float) $invoices->sum('total');
-            $rawReceived = (float) $invoices->sum('paid_amount');
+            $project->total_invoiced = (float) ($project->total_invoiced ?? 0);
+            $rawReceived = (float) ($project->raw_received ?? 0);
             $project->total_received = $project->budget > 0 ? min((float) $project->budget, $rawReceived) : $rawReceived;
             return $project;
         });
@@ -113,10 +126,15 @@ class ReportController extends Controller
         $categories = ExpenseCategory::where('is_active', true)->orderBy('name')->get();
 
         // Current month vs previous month
+        $currentMonthStart = now()->startOfMonth();
+        $currentMonthEnd = now()->endOfMonth();
+        $prevMonthStart = now()->startOfMonth()->subMonth();
+        $prevMonthEnd = now()->startOfMonth()->subMonth()->endOfMonth();
+
         $currentMonth = Expense::whereNull('project_id')->where('status', '!=', 'rejected')
-            ->whereYear('expense_date', now()->year)->whereMonth('expense_date', now()->month)->sum('amount');
+            ->whereBetween('expense_date', [$currentMonthStart->toDateString(), $currentMonthEnd->toDateString()])->sum('amount');
         $prevMonth = Expense::whereNull('project_id')->where('status', '!=', 'rejected')
-            ->whereYear('expense_date', now()->subMonth()->year)->whereMonth('expense_date', now()->subMonth()->month)->sum('amount');
+            ->whereBetween('expense_date', [$prevMonthStart->toDateString(), $prevMonthEnd->toDateString()])->sum('amount');
 
         return view('finance.reports.office-expenses', compact('expenses', 'byCategory', 'total', 'from', 'to', 'categories', 'currentMonth', 'prevMonth'));
     }

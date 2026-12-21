@@ -12,6 +12,11 @@ class AdminUserSeeder extends Seeder
 {
     public function run(): void
     {
+        // Keep the existing password when re-seeding so a live admin password
+        // is never reset back to the default value.
+        $existingPassword = User::where('email', 'admin@prowave.com')->value('password')
+            ?? Hash::make('password');
+
         $admin = User::updateOrCreate(
             ['email' => 'admin@prowave.com'],
             [
@@ -19,7 +24,7 @@ class AdminUserSeeder extends Seeder
                 'email' => 'admin@prowave.com',
                 'username' => 'admin',
                 'employee_id' => 'EMP-0001',
-                'password' => Hash::make('password'),
+                'password' => $existingPassword,
                 'job_title' => 'System Administrator',
                 'designation' => 'Chief Technology Officer',
                 'department_label' => 'Information Technology',
