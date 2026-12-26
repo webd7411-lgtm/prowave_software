@@ -65,18 +65,19 @@
     .leads-table-wrapper .leads-table th {
         background: linear-gradient(135deg, #3730a3 0%, #312e81 100%) !important;
         color: #ffffff !important;
-        font-size: 0.75rem !important;
+        font-size: 0.7rem !important;
         font-weight: 700 !important;
-        letter-spacing: 0.7px !important;
+        letter-spacing: 0.4px !important;
         text-transform: uppercase !important;
-        padding: 1rem 0.85rem !important;
+        padding: 0.55rem 0.5rem !important;
         border-bottom: none !important;
+        white-space: nowrap;
     }
     .leads-table-wrapper .leads-table td {
-        padding: 0.9rem 0.85rem !important;
+        padding: 0.6rem 0.5rem !important;
         vertical-align: middle !important;
         border-bottom: 1px solid rgba(0,0,0,0.07) !important;
-        font-size: 0.875rem;
+        font-size: 0.85rem;
     }
     .leads-table-wrapper .leads-table tbody tr {
         transition: background-color 0.15s ease;
@@ -94,6 +95,12 @@
     
     .btn-top-import { background: #e0f2fe; color: #0369a1; border: 1.5px solid #bae6fd; font-weight: 600; }
     .btn-top-import:hover { background: #bae6fd; color: #075985; }
+
+    .btn-top-gsheet { background: #ecfdf5; color: #047857; border: 1.5px solid #a7f3d0; font-weight: 600; }
+    .btn-top-gsheet:hover { background: #d1fae5; color: #065f46; }
+
+    .btn-top-gsheet-sync { background: #10b981; color: #ffffff; border: 1.5px solid #059669; font-weight: 600; }
+    .btn-top-gsheet-sync:hover { background: #059669; color: #ffffff; }
 
     .btn-top-distribute { background: #eef2ff; color: #4338ca; border: 1.5px solid #c7d2fe; font-weight: 600; }
     .btn-top-distribute:hover { background: #e0e7ff; color: #3730a3; }
@@ -176,6 +183,53 @@
         border-color: #4f46e5;
         color: #ffffff;
     }
+
+    /* Lead Status Tabs */
+    .leads-status-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        padding: 0.5rem;
+        border-radius: 12px;
+        border: 1.5px solid #e2e8f0;
+        background: rgba(255, 255, 255, 0.7);
+    }
+    .leads-status-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.45rem 0.9rem;
+        border-radius: 8px;
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: #475569;
+        background: transparent;
+        border: 1px solid transparent;
+        text-decoration: none;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    .leads-status-tab:hover {
+        background: #eef2ff;
+        color: #3730a3;
+    }
+    .leads-status-tab.active {
+        background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+        color: #ffffff;
+        box-shadow: 0 2px 8px rgba(79, 70, 229, 0.3);
+    }
+    .leads-status-tab .tab-count {
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 0.1rem 0.45rem;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.08);
+        color: inherit;
+    }
+    .leads-status-tab.active .tab-count {
+        background: rgba(255, 255, 255, 0.22);
+        color: #ffffff;
+    }
 </style>
 
 <div class="leads-page-container">
@@ -198,9 +252,26 @@
                 <button type="button" class="btn btn-top-distribute px-3 rounded-3" data-bs-toggle="modal" data-bs-target="#distributeLeadsModal" title="Split & Distribute Leads among Salesmen"><i class="bi bi-diagram-3-fill me-1"></i>Distribute Leads</button>
             @endif
             <button type="button" class="btn btn-top-import px-3 rounded-3" data-bs-toggle="modal" data-bs-target="#importLeadsModal"><i class="bi bi-upload me-1"></i>Import</button>
-            @can('leads.edit')
-                <button type="button" class="btn btn-top-statuses px-3 rounded-3" data-bs-toggle="modal" data-bs-target="#statusesModal"><i class="bi bi-tags me-1"></i>Statuses</button>
+            @can('leads.create')
+                @if(!empty($googleSheetSettings['sheet_url']))
+                    <form method="POST" action="{{ route('crm.leads.google-sheet.sync') }}" class="d-inline">
+                        @csrf
+                        <button type="submit" class="btn btn-top-gsheet-sync px-3 rounded-3" title="{{ !empty($googleSheetSettings['last_synced_at']) ? 'Last synced: ' . $googleSheetSettings['last_synced_at'] : 'Sync leads from Google Sheet' }}">
+                            <i class="bi bi-arrow-repeat me-1"></i>Sync Now
+                        </button>
+                    </form>
+                    <button type="button" class="btn btn-top-gsheet px-2 rounded-3" data-bs-toggle="modal" data-bs-target="#googleSheetModal" title="Google Sheet Settings">
+                        <i class="bi bi-file-earmark-spreadsheet"></i>
+                    </button>
+                @else
+                    <button type="button" class="btn btn-top-gsheet px-3 rounded-3" data-bs-toggle="modal" data-bs-target="#googleSheetModal">
+                        <i class="bi bi-file-earmark-spreadsheet me-1"></i>Google Sheet
+                    </button>
+                @endif
             @endcan
+            @canany(['leads.statuses_edit', 'leads.statuses_delete'])
+                <button type="button" class="btn btn-top-statuses px-3 rounded-3" data-bs-toggle="modal" data-bs-target="#statusesModal"><i class="bi bi-tags me-1"></i>Statuses</button>
+            @endcanany
             @can('leads.create')
                 <a href="{{ route('crm.leads.create') }}" class="btn btn-luxury-new px-3 py-2"><i class="bi bi-plus-lg me-1"></i>New Lead</a>
             @endcan
@@ -251,6 +322,29 @@
 
     <!-- Dynamic Container for Leads List & Table -->
     <div id="leadsTableContainer">
+        @php
+            $leadTabs = [
+                'all' => ['label' => 'All Leads', 'count' => $tabCounts['all'] ?? 0],
+                'new' => ['label' => 'New', 'count' => $tabCounts['new'] ?? 0],
+                'no_need' => ['label' => 'No Need', 'count' => $tabCounts['no_need'] ?? 0],
+                'contacted' => ['label' => 'Contacted', 'count' => $tabCounts['contacted'] ?? 0],
+                'followup' => ['label' => 'Followup', 'count' => $tabCounts['followup'] ?? 0],
+            ];
+        @endphp
+        <!-- Status Tabs -->
+        <div class="leads-status-tabs mb-3" role="tablist" aria-label="Lead status tabs">
+            @foreach($leadTabs as $tabKey => $tabInfo)
+                <button type="button"
+                    class="leads-status-tab {{ ($activeTab ?? 'all') === $tabKey ? 'active' : '' }}"
+                    data-tab="{{ $tabKey }}"
+                    role="tab"
+                    aria-selected="{{ ($activeTab ?? 'all') === $tabKey ? 'true' : 'false' }}">
+                    <span>{{ $tabInfo['label'] }}</span>
+                    <span class="tab-count">{{ $tabInfo['count'] }}</span>
+                </button>
+            @endforeach
+        </div>
+
         <!-- Top Controls: Per-Page Dropdown & Showing items summary -->
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 px-1">
             <div class="d-flex align-items-center gap-2 fs-sm fw-semibold text-slate">
@@ -350,20 +444,19 @@
                 <table class="table leads-table align-middle mb-0" id="leadsTable">
                     <thead>
                         <tr>
-                            <th style="width:36px"><input type="checkbox" class="form-check-input" id="selectAllLeads"></th>
+                            <th style="width:32px; padding-left:0.75rem !important;"><input type="checkbox" class="form-check-input" id="selectAllLeads"></th>
                             <th>Company / Business</th>
                             <th>Contact Name</th>
-                            <th>Phone</th>
                             <th>Address</th>
                             <th>Owner</th>
                             <th>Status</th>
-                            <th class="text-end" style="padding-right: 1.25rem !important;">Actions</th>
+                            <th class="text-end" style="padding-right: 0.85rem !important;">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         @forelse($leads as $lead)
                             <tr class="lead-row" data-lead-id="{{ $lead->id }}">
-                                <td><input type="checkbox" class="form-check-input lead-checkbox" value="{{ $lead->id }}"></td>
+                                <td style="padding-left:0.75rem !important;"><input type="checkbox" class="form-check-input lead-checkbox" value="{{ $lead->id }}"></td>
                                 <td data-label="Company / Business">
                                     <a class="fw-bold text-decoration-none fs-6" style="color:#4f46e5;" href="{{ route('crm.leads.show',$lead) }}">{{ $lead->company_name }}</a>
                                     @if($lead->converted_client_id)
@@ -371,15 +464,13 @@
                                     @endif
                                     <div class="fs-xs fw-bold text-slate mt-1" style="color:#64748b;">{{ $lead->lead_number }}</div>
                                 </td>
-                                <td data-label="Contact Name" class="fw-semibold text-dark">{{ $lead->contact_person ?: '—' }}</td>
-                                <td data-label="Phone">
+                                <td data-label="Contact Name">
+                                    <div class="fw-semibold text-dark">{{ $lead->contact_person ?: '—' }}</div>
                                     @if($lead->phone)
-                                        <div class="d-flex align-items-center gap-1 fw-semibold text-dark">
-                                            <i class="bi bi-telephone-fill text-indigo fs-xs" style="color:#4f46e5;"></i>
+                                        <div class="d-flex align-items-center gap-1 fs-xs fw-semibold mt-1" style="color:#64748b;">
+                                            <i class="bi bi-telephone-fill" style="color:#4f46e5;"></i>
                                             <span>{{ $lead->phone }}</span>
                                         </div>
-                                    @else
-                                        <span class="text-muted">—</span>
                                     @endif
                                 </td>
                                 <td data-label="Address">
@@ -417,7 +508,7 @@
                                         @endif
                                     @endif
                                 </td>
-                                <td data-label="Actions" class="text-end" style="padding-right: 1.25rem !important;">
+                                <td data-label="Actions" class="text-end" style="padding-right: 0.85rem !important;">
                                     <div class="d-flex gap-1 justify-content-end align-items-center">
                                         @can('leads.edit')
                                             <a class="btn btn-action-edit" href="{{ route('crm.leads.edit',$lead) }}" title="Edit"><i class="bi bi-pencil"></i></a>
@@ -433,7 +524,7 @@
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="8"><x-empty-state title="No leads found" text="Create a lead to get your sales pipeline moving." /></td></tr>
+                            <tr><td colspan="7"><x-empty-state title="No leads found" text="Create a lead to get your sales pipeline moving." /></td></tr>
                         @endforelse
                     </tbody>
                 </table>
@@ -599,7 +690,55 @@
         }
 
         document.getElementById('resetFilters').addEventListener('click', function() {
+            filterForm.reset();
             loadLeadsAjax('{{ route('crm.leads.index') }}');
+        });
+
+        // Statuses Modal Inline Edit Toggle
+        document.addEventListener('click', function(e) {
+            var editBtn = e.target.closest('#statusesModal .status-edit-toggle');
+            if (editBtn) {
+                var row = editBtn.closest('.status-item-row');
+                var form = row ? row.querySelector('.status-edit-form') : null;
+                if (form) {
+                    form.classList.remove('d-none');
+                    form.classList.add('d-flex');
+                    var input = form.querySelector('input[name="name"]');
+                    if (input) input.focus();
+                }
+                return;
+            }
+            var cancelBtn = e.target.closest('#statusesModal .status-edit-cancel');
+            if (cancelBtn) {
+                var row = cancelBtn.closest('.status-item-row');
+                var form = row ? row.querySelector('.status-edit-form') : null;
+                if (form) {
+                    form.classList.add('d-none');
+                    form.classList.remove('d-flex');
+                }
+            }
+        });
+
+        // Lead Status Tabs Click Handler
+        document.addEventListener('click', function(e) {
+            var tabBtn = e.target.closest('#leadsTableContainer .leads-status-tab');
+            if (!tabBtn) return;
+
+            var selectedTab = tabBtn.getAttribute('data-tab') || 'all';
+            var statusSelect = document.getElementById('filter-status');
+            if (statusSelect) {
+                statusSelect.value = '';
+            }
+
+            var url = new URL(window.location.href);
+            url.searchParams.delete('status');
+            if (selectedTab === 'all') {
+                url.searchParams.delete('tab');
+            } else {
+                url.searchParams.set('tab', selectedTab);
+            }
+            url.searchParams.set('page', '1');
+            loadLeadsAjax(url.toString());
         });
 
         // Intercept Pagination Links Click for AJAX
@@ -824,6 +963,9 @@ var bindStatusDropdowns;
                             parentDiv.appendChild(newDiv);
                         }
                     }
+                    if (typeof loadLeadsAjax === 'function') {
+                        loadLeadsAjax(window.location.href);
+                    }
                 } else {
                     notifyToast('error', data.message || 'Failed to update status.');
                     if (pendingSelect) pendingSelect.value = pendingOriginalValue;
@@ -894,6 +1036,9 @@ var bindStatusDropdowns;
                         var parentDiv = currentSelect.closest('.flex-grow-1') || currentSelect.closest('td') || currentSelect.parentElement;
                         var infoEl = parentDiv.querySelector('.lead-schedule-info');
                         if (infoEl) infoEl.remove();
+                        if (typeof loadLeadsAjax === 'function') {
+                            loadLeadsAjax(window.location.href);
+                        }
                     } else {
                         notifyToast('error', data.message || 'Failed to update status.');
                         currentSelect.value = prevStatus;
@@ -1168,6 +1313,19 @@ var bindStatusDropdowns;
             cb.checked = check;
         });
     };
+
+    window.toggleGoogleSheetAssignOptions = function(opt) {
+        var singleBox = document.getElementById('gsheetSingleUserBox');
+        var splitBox = document.getElementById('gsheetSplitUsersBox');
+        if (singleBox) singleBox.classList.toggle('d-none', opt !== 'single');
+        if (splitBox) splitBox.classList.toggle('d-none', opt !== 'split');
+    };
+
+    window.toggleGoogleSheetSplitCheckboxes = function(check) {
+        document.querySelectorAll('.gsheet-split-cb').forEach(function(cb) {
+            cb.checked = check;
+        });
+    };
 })();
 </script>
 @can('leads.delete')
@@ -1261,7 +1419,114 @@ var bindStatusDropdowns;
         </div>
     </div>
 </div>
+
+@can('leads.create')
+@php
+    $gsUrl = $googleSheetSettings['sheet_url'] ?? '';
+    $gsAssign = $googleSheetSettings['assign_option'] ?? 'me';
+    $gsSingleId = $googleSheetSettings['assign_single_id'] ?? '';
+    $gsSplitIds = is_array($googleSheetSettings['assign_split_ids'] ?? null) ? $googleSheetSettings['assign_split_ids'] : [];
+@endphp
+<div class="modal fade" id="googleSheetModal" tabindex="-1" aria-labelledby="googleSheetModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <form method="POST" action="{{ route('crm.leads.google-sheet.settings') }}">
+                @csrf
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="googleSheetModalLabel"><i class="bi bi-file-earmark-spreadsheet me-1 text-success"></i>Connect Google Sheet</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-success py-2 px-3 mb-3 border-0 bg-success-subtle text-success-emphasis rounded-3">
+                        <small class="d-block fw-semibold mb-1">Setup Instructions (Works on Local &amp; Live):</small>
+                        <small class="d-block">1. Open your Google Sheet → click <strong>Share</strong> → set access to <strong>Anyone with the link (Viewer)</strong> (or <em>File → Share → Publish to web → CSV</em>).</small>
+                        <small class="d-block mt-1">2. Make sure column headers match the <a href="{{ route('crm.leads.import-template') }}" class="fw-semibold text-success-emphasis">Import Template</a> (<code>Company *</code>, <code>Phone *</code>, <code>Contact Person</code>, <code>Email</code>, etc.).</small>
+                        <small class="d-block mt-1">3. Paste the sheet link below and click <strong>Save &amp; Sync Now</strong>. Duplicate phone numbers are automatically skipped.</small>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small">Google Sheet URL <span class="text-danger">*</span></label>
+                        <input type="url" name="sheet_url" class="form-control rounded-3" placeholder="https://docs.google.com/spreadsheets/d/..." value="{{ old('sheet_url', $gsUrl) }}" required>
+                    </div>
+
+                    @if(!empty($googleSheetSettings['last_synced_at']))
+                        <div class="p-2 px-3 mb-3 rounded-3 bg-light border small">
+                            <div class="fw-semibold text-dark"><i class="bi bi-clock-history me-1 text-success"></i>Last Synced: {{ $googleSheetSettings['last_synced_at'] }}</div>
+                            @if(!empty($googleSheetSettings['last_sync_summary']))
+                                <div class="text-muted fs-xs mt-1">{{ $googleSheetSettings['last_sync_summary'] }}</div>
+                            @endif
+                        </div>
+                    @endif
+
+                    @if($canAssign)
+                    <div class="mt-3 pt-3 border-top">
+                        <label class="form-label fw-bold fs-xs text-uppercase text-muted mb-2"><i class="bi bi-person-gear me-1"></i>Automatic Lead Assignment on Sync</label>
+                        <div class="d-flex flex-column gap-2 mb-3">
+                            <label class="form-check p-2 border rounded-2 cursor-pointer mb-0">
+                                <input class="form-check-input ms-0 me-2" type="radio" name="assign_option" value="me" {{ $gsAssign === 'me' ? 'checked' : '' }} onchange="toggleGoogleSheetAssignOptions('me')">
+                                <span class="fs-xs fw-semibold">Assign all to Me (Admin)</span>
+                            </label>
+                            <label class="form-check p-2 border rounded-2 cursor-pointer mb-0">
+                                <input class="form-check-input ms-0 me-2" type="radio" name="assign_option" value="unassigned" {{ $gsAssign === 'unassigned' ? 'checked' : '' }} onchange="toggleGoogleSheetAssignOptions('unassigned')">
+                                <span class="fs-xs fw-semibold text-muted">Leave as Unassigned leads (assign later)</span>
+                            </label>
+                            <label class="form-check p-2 border rounded-2 cursor-pointer mb-0">
+                                <input class="form-check-input ms-0 me-2" type="radio" name="assign_option" value="single" {{ $gsAssign === 'single' ? 'checked' : '' }} onchange="toggleGoogleSheetAssignOptions('single')">
+                                <span class="fs-xs fw-semibold">Assign all to a specific Salesman</span>
+                            </label>
+                            <label class="form-check p-2 border rounded-2 cursor-pointer mb-0 bg-primary-subtle border-primary-subtle">
+                                <input class="form-check-input ms-0 me-2" type="radio" name="assign_option" value="split" {{ $gsAssign === 'split' ? 'checked' : '' }} onchange="toggleGoogleSheetAssignOptions('split')">
+                                <span class="fs-xs fw-bold text-primary"><i class="bi bi-diagram-3-fill me-1"></i>Auto-Split &amp; Distribute equally among Salesmen</span>
+                            </label>
+                        </div>
+
+                        <div id="gsheetSingleUserBox" class="{{ $gsAssign === 'single' ? '' : 'd-none' }} mb-3">
+                            <label class="form-label fs-xs fw-bold text-muted mb-1">Select Salesman:</label>
+                            <select name="assign_single_id" class="form-select form-select-sm rounded-2">
+                                @foreach($salesTeam as $u)
+                                    <option value="{{ $u->id }}" {{ (string) $gsSingleId === (string) $u->id ? 'selected' : '' }}>{{ $u->name }} ({{ $u->roles->pluck('name')->implode(', ') ?: 'Staff' }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div id="gsheetSplitUsersBox" class="{{ $gsAssign === 'split' ? '' : 'd-none' }} mb-3 p-3 border rounded-3 bg-light">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="fs-xs fw-bold text-dark">Check salesmen to divide synced leads:</span>
+                                <div>
+                                    <button type="button" class="btn btn-link btn-sm p-0 fs-xs text-decoration-none" onclick="toggleGoogleSheetSplitCheckboxes(true)">All</button>
+                                    <span class="text-muted mx-1">&middot;</span>
+                                    <button type="button" class="btn btn-link btn-sm p-0 fs-xs text-decoration-none" onclick="toggleGoogleSheetSplitCheckboxes(false)">None</button>
+                                </div>
+                            </div>
+                            <div class="row g-2" style="max-height: 160px; overflow-y: auto;">
+                                @foreach($salesTeam as $u)
+                                    @php $isChecked = empty($gsSplitIds) || in_array($u->id, $gsSplitIds); @endphp
+                                    <div class="col-6">
+                                        <div class="p-1 px-2 border rounded-2 bg-white d-flex align-items-center gap-2">
+                                            <input class="form-check-input gsheet-split-cb mt-0" type="checkbox" name="assign_split_ids[]" value="{{ $u->id }}" id="gsheet_user_{{ $u->id }}" {{ $isChecked ? 'checked' : '' }}>
+                                            <label class="form-check-label fs-xs fw-semibold text-truncate mb-0 cursor-pointer" for="gsheet_user_{{ $u->id }}" title="{{ $u->name }}">
+                                                {{ $u->name }}
+                                            </label>
+                                        </div>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                    </div>
+                    @endif
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-outline-success rounded-3">Save Only</button>
+                    <button type="submit" name="sync_now" value="1" class="btn btn-success rounded-3"><i class="bi bi-arrow-repeat me-1"></i>Save &amp; Sync Now</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@endcan
 @endpush
+@canany(['leads.statuses_edit', 'leads.statuses_delete'])
 @push('modals')
 <div class="modal fade" id="statusesModal" tabindex="-1" aria-labelledby="statusesModalLabel" aria-hidden="true">
     <div class="modal-dialog">
@@ -1272,37 +1537,63 @@ var bindStatusDropdowns;
             </div>
             <div class="modal-body">
                 <p class="text-muted small mb-3">Current statuses. Add a new one — it appears instantly in the filter and lead form.</p>
+                @php
+                    $protectedStatusSlugs = ['new', 'meeting_scheduled', 'no_need', 'won', 'qualified'];
+                @endphp
                 <div class="d-flex flex-column gap-2 mb-3">
                     @foreach($statuses as $s)
-                    <div class="d-flex align-items-center justify-content-between p-2 rounded-3 border">
-                        <span class="badge" style="background:{{ $s->color }}">{{ $s->name }}</span>
-                        <form method="POST" action="{{ route('crm.leads.statuses.destroy',$s->slug) }}" onsubmit="return confirm('Deactivate &quot;{{ $s->name }}&quot;?')" class="m-0">
-                            @csrf @method('DELETE')
-                            <button class="btn btn-sm btn-soft-danger" title="Deactivate"><i class="bi bi-x-lg"></i></button>
-                        </form>
+                    <div class="p-2 rounded-3 border status-item-row">
+                        <div class="d-flex align-items-center justify-content-between gap-2 status-view-row">
+                            <span class="badge" style="background:{{ $s->color }}">{{ $s->name }}</span>
+                            <div class="d-flex align-items-center gap-1">
+                                @can('leads.statuses_edit')
+                                    <button type="button" class="btn btn-sm btn-action-edit status-edit-toggle" title="Edit Status"><i class="bi bi-pencil"></i></button>
+                                @endcan
+                                @can('leads.statuses_delete')
+                                    @if(! in_array($s->slug, $protectedStatusSlugs, true))
+                                        <form method="POST" action="{{ route('crm.leads.statuses.destroy',$s->slug) }}" onsubmit="return confirm('Deactivate &quot;{{ $s->name }}&quot;?')" class="m-0">
+                                            @csrf @method('DELETE')
+                                            <button class="btn btn-sm btn-soft-danger" title="Deactivate"><i class="bi bi-x-lg"></i></button>
+                                        </form>
+                                    @endif
+                                @endcan
+                            </div>
+                        </div>
+                        @can('leads.statuses_edit')
+                            <form method="POST" action="{{ route('crm.leads.statuses.update', $s->slug) }}" class="d-none align-items-center gap-2 mt-2 status-edit-form">
+                                @csrf @method('PATCH')
+                                <input type="text" name="name" value="{{ $s->name }}" class="form-control form-control-sm rounded-3" required maxlength="50">
+                                <input type="color" name="color" value="{{ $s->color ?: '#6c757d' }}" class="form-control form-control-color form-control-sm rounded-3" style="width:42px;flex-shrink:0;">
+                                <button type="submit" class="btn btn-sm btn-primary rounded-3" title="Save"><i class="bi bi-check-lg"></i></button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary rounded-3 status-edit-cancel" title="Cancel"><i class="bi bi-x-lg"></i></button>
+                            </form>
+                        @endcan
                     </div>
                     @endforeach
                 </div>
-                <hr>
-                <form method="POST" action="{{ route('crm.leads.statuses.store') }}" class="row g-2 align-items-end">
-                    @csrf
-                    <div class="col-7">
-                        <label class="form-label small fw-semibold">New Status Name</label>
-                        <input type="text" name="name" class="form-control rounded-3" placeholder="e.g. Demo Done" required maxlength="50">
-                    </div>
-                    <div class="col-3">
-                        <label class="form-label small fw-semibold">Color</label>
-                        <input type="color" name="color" class="form-control form-control-color w-100 rounded-3" value="#6366f1">
-                    </div>
-                    <div class="col-2">
-                        <button type="submit" class="btn btn-primary w-100 rounded-3"><i class="bi bi-plus-lg"></i></button>
-                    </div>
-                </form>
+                @can('leads.statuses_edit')
+                    <hr>
+                    <form method="POST" action="{{ route('crm.leads.statuses.store') }}" class="row g-2 align-items-end">
+                        @csrf
+                        <div class="col-7">
+                            <label class="form-label small fw-semibold">New Status Name</label>
+                            <input type="text" name="name" class="form-control rounded-3" placeholder="e.g. Demo Done" required maxlength="50">
+                        </div>
+                        <div class="col-3">
+                            <label class="form-label small fw-semibold">Color</label>
+                            <input type="color" name="color" class="form-control form-control-color w-100 rounded-3" value="#6366f1">
+                        </div>
+                        <div class="col-2">
+                            <button type="submit" class="btn btn-primary w-100 rounded-3"><i class="bi bi-plus-lg"></i></button>
+                        </div>
+                    </form>
+                @endcan
             </div>
         </div>
     </div>
 </div>
 @endpush
+@endcanany
 
 @if($canAssign)
 @push('modals')

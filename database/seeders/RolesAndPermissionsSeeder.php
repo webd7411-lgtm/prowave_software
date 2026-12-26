@@ -153,6 +153,8 @@ class RolesAndPermissionsSeeder extends Seeder
                 'leads.import',
                 'leads.export',
                 'leads.convert',
+                'leads.statuses_edit',
+                'leads.statuses_delete',
             ],
             'Follow-ups' => [
                 'followups.view',

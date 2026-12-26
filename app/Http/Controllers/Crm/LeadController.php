@@ -6,11 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Crm\LeadRequest;
 use App\Models\{Client, Lead, LeadActivity, LeadFollowup, LeadStageHistory, LeadStatus, User};
 use App\Services\NotificationService;
+use App\Services\SettingService;
 
 use Illuminate\Http\{Request, RedirectResponse};
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -26,14 +28,6 @@ class LeadController extends Controller
 
         if (! auth()->user()->can('leads.view_all')) {
             $query->where('owner_id', auth()->id());
-        }
-
-        if ($request->filled('status')) {
-            if ($request->status === 'contacted') {
-                $query->where('status', '!=', 'new');
-            } else {
-                $query->where('status', $request->status);
-            }
         }
 
         if ($request->filled('owner_id')) {
@@ -58,6 +52,35 @@ class LeadController extends Controller
                 ->orWhere('contact_person', 'like', '%' . $search . '%')
                 ->orWhere('phone', 'like', '%' . $search . '%'));
         }
+
+        $tabCounts = [
+            'all' => (clone $query)->count(),
+            'new' => (clone $query)->where('status', 'new')->count(),
+            'no_need' => (clone $query)->where('status', 'no_need')->count(),
+            'contacted' => (clone $query)->where('status', '!=', 'new')->count(),
+            'followup' => $this->applyFollowupFilter(clone $query)->count(),
+        ];
+
+        $activeTab = $request->input('tab', 'all');
+        if (! in_array($activeTab, ['all', 'new', 'no_need', 'contacted', 'followup'], true)) {
+            $activeTab = 'all';
+        }
+
+        if ($activeTab === 'new') {
+            $query->where('status', 'new');
+        } elseif ($activeTab === 'no_need') {
+            $query->where('status', 'no_need');
+        } elseif ($activeTab === 'contacted') {
+            $query->where('status', '!=', 'new');
+        } elseif ($activeTab === 'followup') {
+            $this->applyFollowupFilter($query);
+        } elseif ($request->filled('status')) {
+            if ($request->status === 'contacted') {
+                $query->where('status', '!=', 'new');
+            } else {
+                $query->where('status', $request->status);
+            }
+        }
         $statusList = $this->statusList();
 
         $perPage = (int) $request->input('per_page', 10);
@@ -71,6 +94,8 @@ class LeadController extends Controller
         return view('crm.leads.index', [
             'leads' => $query->paginate($perPage)->withQueryString(),
             'filters' => $request->all(),
+            'activeTab' => $activeTab,
+            'tabCounts' => $tabCounts,
             'owners' => User::orderBy('name')->pluck('name', 'id'),
             'statuses' => $statusList,
             'statusColors' => $statusList->pluck('color', 'slug')->all(),
@@ -79,6 +104,7 @@ class LeadController extends Controller
             'unassignedCount' => Lead::whereNull('owner_id')->count(),
             'myLeadsCount' => Lead::where('owner_id', auth()->id())->count(),
             'totalLeadsCount' => Lead::count(),
+            'googleSheetSettings' => app(SettingService::class)->group('crm_google_sheet'),
         ]);
     }
 
@@ -845,6 +871,17 @@ class LeadController extends Controller
 
 
 
+    /**
+     * Filter leads that are in a followup status or have scheduled followups.
+     */
+    private function applyFollowupFilter($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereIn('status', ['followup', 'meeting_scheduled', 'call_again'])
+                ->orWhereHas('followups', fn ($fq) => $fq->where('status', 'scheduled'));
+        });
+    }
+
     private function statuses(): array
     {
         return $this->statusList()->pluck('name', 'slug')->all();
@@ -905,8 +942,31 @@ class LeadController extends Controller
         return back()->with('toast', ['type' => 'success', 'message' => 'Status "' . trim($request->name) . '" added.']);
     }
 
+    public function updateStatusItem(Request $request, string $leadStatus): RedirectResponse
+    {
+        $status = LeadStatus::where('slug', $leadStatus)->firstOrFail();
+
+        $request->validate([
+            'name' => ['required', 'string', 'max:50'],
+            'color' => ['nullable', 'regex:/^#([0-9a-fA-F]{6})$/'],
+        ]);
+
+        $status->update([
+            'name' => trim($request->name),
+            'color' => $request->color ?: $status->color,
+        ]);
+
+        cache()->forget('lead_statuses_active');
+
+        return back()->with('toast', ['type' => 'success', 'message' => 'Status updated to "' . $status->name . '".']);
+    }
+
     public function destroyStatus(string $leadStatus): RedirectResponse
     {
+        if (in_array($leadStatus, ['new', 'meeting_scheduled', 'no_need', 'won', 'qualified'], true)) {
+            return back()->with('toast', ['type' => 'error', 'message' => 'This status cannot be deleted.']);
+        }
+
         $status = LeadStatus::where('slug', $leadStatus)->firstOrFail();
         $status->update(['is_active' => 0]);
 
@@ -1181,15 +1241,215 @@ class LeadController extends Controller
             return back()->with('toast', ['type' => 'error', 'message' => 'Uploaded file is empty.']);
         }
 
+        $assignOption = $request->input('assign_option', 'me');
+        $singleAssignId = $request->input('assign_single_id') ? (int) $request->input('assign_single_id') : null;
+        $splitSalesmenIds = array_values(array_filter(array_map('intval', (array) $request->input('assign_split_ids', []))));
+
+        $result = $this->processImportRows($rows, $assignOption, $singleAssignId, $splitSalesmenIds, 'Import complete');
+
+        return back()->with('toast', [
+            'type' => $result['created'] > 0 ? 'success' : 'warning',
+            'message' => $result['message'],
+        ]);
+    }
+
+    /**
+     * Save Google Sheet connection settings for CRM Leads.
+     */
+    public function saveGoogleSheetSettings(Request $request): RedirectResponse
+    {
+        $request->validate([
+            'sheet_url' => 'required|url|max:1000',
+            'assign_option' => 'nullable|in:me,unassigned,single,split',
+            'assign_single_id' => 'nullable|integer|exists:users,id',
+            'assign_split_ids' => 'nullable|array',
+            'assign_split_ids.*' => 'integer|exists:users,id',
+        ]);
+
+        $sheetUrl = trim((string) $request->input('sheet_url'));
+        if (! $this->resolveGoogleSheetCsvUrl($sheetUrl)) {
+            return back()->with('toast', [
+                'type' => 'error',
+                'message' => 'Invalid Google Sheet URL. Please paste a valid Google Sheets link.',
+            ]);
+        }
+
+        $assignOption = $request->input('assign_option', 'me');
+        $singleAssignId = $request->input('assign_single_id');
+        $splitIds = array_values(array_filter(array_map('intval', (array) $request->input('assign_split_ids', []))));
+
+        $settings = app(SettingService::class);
+        $settings->setMany([
+            'crm_google_sheet.sheet_url' => $sheetUrl,
+            'crm_google_sheet.assign_option' => $assignOption,
+            'crm_google_sheet.assign_single_id' => $singleAssignId ? (string) $singleAssignId : '',
+        ]);
+        $settings->set('crm_google_sheet.assign_split_ids', $splitIds, 'json');
+
+        if ($request->boolean('sync_now')) {
+            return $this->syncGoogleSheet($request);
+        }
+
+        return back()->with('toast', [
+            'type' => 'success',
+            'message' => 'Google Sheet connected successfully. Click "Sync Now" anytime to import new leads.',
+        ]);
+    }
+
+    /**
+     * Fetch rows from the configured Google Sheet CSV URL and import new leads.
+     */
+    public function syncGoogleSheet(Request $request): RedirectResponse
+    {
+        $settings = app(SettingService::class);
+        $config = $settings->group('crm_google_sheet');
+        $sheetUrl = trim((string) ($config['sheet_url'] ?? ''));
+
+        if (empty($sheetUrl)) {
+            return back()->with('toast', [
+                'type' => 'warning',
+                'message' => 'No Google Sheet connected yet. Please connect a Google Sheet URL first.',
+            ]);
+        }
+
+        $csvUrl = $this->resolveGoogleSheetCsvUrl($sheetUrl);
+        if (! $csvUrl) {
+            return back()->with('toast', [
+                'type' => 'error',
+                'message' => 'Saved Google Sheet URL is invalid. Please update it in Google Sheet settings.',
+            ]);
+        }
+
+        try {
+            $response = Http::timeout(25)->withHeaders([
+                'Accept' => 'text/csv,text/plain,*/*',
+            ])->get($csvUrl);
+        } catch (\Throwable $e) {
+            return back()->with('toast', [
+                'type' => 'error',
+                'message' => 'Could not connect to Google Sheets: ' . $e->getMessage(),
+            ]);
+        }
+
+        if (! $response->successful()) {
+            return back()->with('toast', [
+                'type' => 'error',
+                'message' => 'Google Sheet returned HTTP ' . $response->status() . '. Make sure Share is set to "Anyone with the link (Viewer)" or "Publish to web".',
+            ]);
+        }
+
+        $body = $response->body();
+        $contentType = strtolower((string) $response->header('Content-Type'));
+        $trimmedBody = ltrim($body);
+        if (str_contains($contentType, 'text/html') || str_starts_with($trimmedBody, '<!DOCTYPE') || str_starts_with($trimmedBody, '<html')) {
+            return back()->with('toast', [
+                'type' => 'error',
+                'message' => 'Google Sheet is private or requires sign-in. Set Share → "Anyone with the link (Viewer)" or File → Share → Publish to web (CSV).',
+            ]);
+        }
+
+        $rows = $this->parseCsvString($body);
+        if (count($rows) < 2) {
+            return back()->with('toast', [
+                'type' => 'warning',
+                'message' => 'Google Sheet has no data rows to import.',
+            ]);
+        }
+
+        $assignOption = (string) ($config['assign_option'] ?? 'me');
+        $singleAssignId = ! empty($config['assign_single_id']) ? (int) $config['assign_single_id'] : null;
+        $splitSalesmenIds = is_array($config['assign_split_ids'] ?? null)
+            ? array_values(array_filter(array_map('intval', $config['assign_split_ids'])))
+            : [];
+
+        $result = $this->processImportRows($rows, $assignOption, $singleAssignId, $splitSalesmenIds, 'Google Sheet sync complete');
+
+        $settings->setMany([
+            'crm_google_sheet.last_synced_at' => now()->format('d M Y, h:i A'),
+            'crm_google_sheet.last_sync_summary' => $result['message'],
+        ]);
+
+        return back()->with('toast', [
+            'type' => $result['created'] > 0 ? 'success' : 'warning',
+            'message' => $result['message'],
+        ]);
+    }
+
+    /**
+     * Convert a standard or published Google Sheets URL into a direct CSV download URL.
+     */
+    private function resolveGoogleSheetCsvUrl(string $url): ?string
+    {
+        $url = trim($url);
+        if (! str_contains($url, 'docs.google.com/spreadsheets')) {
+            return null;
+        }
+
+        if (str_contains($url, '/pubhtml')) {
+            $url = str_replace('/pubhtml', '/pub', $url);
+        }
+
+        if (str_contains($url, '/pub')) {
+            if (! str_contains($url, 'output=csv')) {
+                $separator = str_contains($url, '?') ? '&' : '?';
+                $url .= $separator . 'output=csv';
+            }
+
+            return $url;
+        }
+
+        if (str_contains($url, 'format=csv')) {
+            return $url;
+        }
+
+        if (preg_match('/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/', $url, $matches)) {
+            $sheetId = $matches[1];
+            $gid = '0';
+            if (preg_match('/[?&#]gid=(\d+)/', $url, $gidMatches)) {
+                $gid = $gidMatches[1];
+            }
+
+            return "https://docs.google.com/spreadsheets/d/{$sheetId}/export?format=csv&gid={$gid}";
+        }
+
+        return null;
+    }
+
+    /**
+     * Parse raw CSV text into rows while preserving multi-line quoted cells.
+     */
+    private function parseCsvString(string $csv): array
+    {
+        $csv = preg_replace('/^\xEF\xBB\xBF/', '', $csv) ?? $csv;
+        $stream = fopen('php://temp', 'r+');
+        fwrite($stream, $csv);
+        rewind($stream);
+
+        $rows = [];
+        while (($row = fgetcsv($stream)) !== false) {
+            $rows[] = $row;
+        }
+        fclose($stream);
+
+        return $rows;
+    }
+
+    /**
+     * Shared row-import pipeline used by both file import and Google Sheet sync.
+     */
+    private function processImportRows(
+        array $rows,
+        string $assignOption = 'me',
+        ?int $singleAssignId = null,
+        array $splitSalesmenIds = [],
+        string $prefix = 'Import complete'
+    ): array {
         $rawHeader = array_shift($rows) ?? [];
         $header = array_map(
             fn ($h) => preg_replace('/[^a-z0-9]/', '', strtolower(trim((string) $h))),
             $rawHeader
         );
 
-        $assignOption = $request->input('assign_option', 'me');
-        $singleAssignId = $request->input('assign_single_id');
-        $splitSalesmenIds = array_values(array_filter((array) $request->input('assign_split_ids', [])));
         $numSplit = count($splitSalesmenIds);
         $assignedStats = [];
         if ($assignOption === 'split' && $numSplit > 0) {
@@ -1248,9 +1508,7 @@ class LeadController extends Controller
             }
 
             $rawPhone = isset($data['phone']) ? trim((string) $data['phone']) : '';
-            // Normalize: digits and + only, strip trailing .0 from Excel
             $phone = preg_replace('/[^0-9+]/', '', preg_replace('/\.0+$/', '', $rawPhone));
-            // Zero-stripped variant for loose comparison: 09230001234 == 9230001234
             $phoneNorm = ltrim($phone, '0');
 
             $company = trim($data['company_name'] ?? '');
@@ -1261,11 +1519,9 @@ class LeadController extends Controller
                 continue;
             }
 
-            // ── Duplicate check BEFORE assigning fallback phone ──────────
             $isDuplicate = false;
 
             if (! empty($phone)) {
-                // Match exact OR zero-stripped OR zero-prefixed variant
                 $isDuplicate = Lead::whereNull('deleted_at')
                     ->where(function ($q) use ($phone, $phoneNorm) {
                         $q->where('phone', $phone);
@@ -1276,7 +1532,6 @@ class LeadController extends Controller
                     })
                     ->exists();
             } elseif (! empty($company) || ! empty($contact)) {
-                // No phone: match by company + contact combination
                 $isDuplicate = Lead::whereNull('deleted_at')
                     ->when(! empty($company), fn ($q) => $q->where('company_name', $company))
                     ->when(! empty($contact), fn ($q) => $q->where('contact_person', $contact))
@@ -1288,9 +1543,7 @@ class LeadController extends Controller
                 continue;
             }
 
-            // ── Fallback phone (only after duplicate check passed) ────────
             if (empty($phone)) {
-                // Use a deterministic key so same company won't create two
                 $phone = 'NOPH-' . substr(md5(strtolower($company . '|' . $contact)), 0, 10);
             }
             $data['phone'] = $phone;
@@ -1301,6 +1554,11 @@ class LeadController extends Controller
 
             $data['status'] = in_array($data['status'] ?? '', $statuses, true) ? $data['status'] : 'new';
             $data['priority'] = in_array($data['priority'] ?? '', $priorities, true) ? $data['priority'] : 'medium';
+
+            if (isset($data['estimated_budget'])) {
+                $budget = preg_replace('/[^0-9.\-]/', '', (string) $data['estimated_budget']);
+                $data['estimated_budget'] = is_numeric($budget) ? (float) $budget : null;
+            }
 
             if ($data['expected_closing_date'] ?? '') {
                 $time = strtotime($data['expected_closing_date']);
@@ -1313,9 +1571,9 @@ class LeadController extends Controller
             if ($assignOption === 'unassigned') {
                 $ownerId = null;
             } elseif ($assignOption === 'single' && $singleAssignId) {
-                $ownerId = (int) $singleAssignId;
+                $ownerId = $singleAssignId;
             } elseif ($assignOption === 'split' && $numSplit > 0) {
-                $ownerId = (int) $splitSalesmenIds[$created % $numSplit];
+                $ownerId = $splitSalesmenIds[$created % $numSplit];
                 $assignedStats[$ownerId] = ($assignedStats[$ownerId] ?? 0) + 1;
             }
 
@@ -1329,9 +1587,9 @@ class LeadController extends Controller
             $created++;
         }
 
-        $msg = "Import complete: {$created} lead(s) created.";
+        $msg = "{$prefix}: {$created} lead(s) created.";
         if ($duplicates > 0 || $missingData > 0) {
-            $msg .= " ({$duplicates} duplicate phone(s) skipped, {$missingData} empty row(s) skipped)";
+            $msg .= " ({$duplicates} duplicate(s) skipped, {$missingData} empty row(s) skipped)";
         }
 
         if ($assignOption === 'split' && $numSplit > 0 && $created > 0) {
@@ -1351,24 +1609,26 @@ class LeadController extends Controller
                 $uName = User::find($sId)?->name ?? "User #{$sId}";
                 $breakdown[] = "{$uName}: {$cnt}";
             }
-            $msg .= " · Auto-split: " . implode(', ', $breakdown);
+            $msg .= ' · Auto-split: ' . implode(', ', $breakdown);
         } elseif ($assignOption === 'single' && $singleAssignId && $created > 0) {
             if ($user = User::find($singleAssignId)) {
                 app(NotificationService::class)->send(
                     $user,
                     'New Leads Imported',
-                    "{$created} new lead(s) have been imported and assigned to you by " . auth()->user()->name . ".",
+                    "{$created} new lead(s) have been imported and assigned to you by " . auth()->user()->name . '.',
                     ['category' => 'lead', 'url' => route('crm.leads.index', ['owner_id' => $singleAssignId]), 'color' => 'info']
                 );
                 $msg .= " · Assigned to {$user->name}";
             }
         } elseif ($assignOption === 'unassigned' && $created > 0) {
-            $msg .= " · Saved as Unassigned";
+            $msg .= ' · Saved as Unassigned';
         }
 
-        return back()->with('toast', [
-            'type' => $created > 0 ? 'success' : 'warning',
+        return [
+            'created' => $created,
+            'duplicates' => $duplicates,
+            'missing' => $missingData,
             'message' => $msg,
-        ]);
+        ];
     }
 }

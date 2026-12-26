@@ -389,8 +389,11 @@ Route::middleware('permission:departments.view')->group(function () {
             Route::get('/leads/print', [LeadController::class, 'printLeads'])->name('leads.print');
             Route::get('/leads/import/template', [LeadController::class, 'importTemplate'])->name('leads.import-template');
 Route::post('/leads/import', [LeadController::class, 'import'])->middleware('permission:leads.create')->name('leads.import');
-Route::post('/leads/statuses', [LeadController::class, 'storeStatus'])->middleware('permission:leads.edit')->name('leads.statuses.store');
-Route::delete('/leads/statuses/{leadStatus}', [LeadController::class, 'destroyStatus'])->middleware('permission:leads.edit')->name('leads.statuses.destroy');
+Route::post('/leads/google-sheet/settings', [LeadController::class, 'saveGoogleSheetSettings'])->middleware('permission:leads.create')->name('leads.google-sheet.settings');
+Route::post('/leads/google-sheet/sync', [LeadController::class, 'syncGoogleSheet'])->middleware('permission:leads.create')->name('leads.google-sheet.sync');
+Route::post('/leads/statuses', [LeadController::class, 'storeStatus'])->middleware('permission:leads.statuses_edit')->name('leads.statuses.store');
+Route::patch('/leads/statuses/{leadStatus}', [LeadController::class, 'updateStatusItem'])->middleware('permission:leads.statuses_edit')->name('leads.statuses.update');
+Route::delete('/leads/statuses/{leadStatus}', [LeadController::class, 'destroyStatus'])->middleware('permission:leads.statuses_delete')->name('leads.statuses.destroy');
 Route::get('/leads/{lead}', [LeadController::class, 'show'])->name('leads.show');
             Route::get('/leads/{lead}/edit', [LeadController::class, 'edit'])->middleware('permission:leads.edit')->name('leads.edit');
             Route::patch('/leads/{lead}', [LeadController::class, 'update'])->middleware('permission:leads.edit')->name('leads.update');
