@@ -30,8 +30,8 @@
             <div class="row g-3 fs-sm">
                 <div class="col-12 col-sm-6">
                     <span class="text-muted d-block mb-1">Status</span>
-                    <span class="badge" style="background:{{ $statusColors[$lead->status] ?? '#6c757d' }}">{{ ucwords(str_replace('_', ' ', $lead->status)) }}</span>
-                    @if(in_array($lead->status, ['meeting_scheduled', 'call_again']))
+                    <span class="badge" style="background:{{ $statusColors[$lead->status] ?? '#6c757d' }}">{{ ucwords(str_replace(['_', '-'], ' ', $lead->status)) }}</span>
+                    @if(in_array($lead->status, ['meeting_scheduled', 'call_again', 'call-again']))
                         @php
                             $fu = $lead->followups->firstWhere('status', 'scheduled') ?? $lead->followups->first();
                         @endphp

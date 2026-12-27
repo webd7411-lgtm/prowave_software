@@ -12,7 +12,8 @@ class Payment extends Model
 
     protected $fillable = [
         'payment_number', 'client_id', 'project_id', 'invoice_id', 'payment_date', 'amount',
-        'method', 'reference_number', 'notes', 'created_by',
+        'method', 'account_type', 'cash_account_id', 'bank_account_id',
+        'reference_number', 'notes', 'created_by',
     ];
 
     protected $casts = [
@@ -38,5 +39,26 @@ class Payment extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function cashAccount(): BelongsTo
+    {
+        return $this->belongsTo(CashAccount::class);
+    }
+
+    public function bankAccount(): BelongsTo
+    {
+        return $this->belongsTo(BankAccount::class);
+    }
+
+    public function accountLabel(): ?string
+    {
+        if ($this->account_type === 'cash' && $this->cashAccount) {
+            return $this->cashAccount->name;
+        }
+        if ($this->account_type === 'bank' && $this->bankAccount) {
+            return trim($this->bankAccount->bank_name . ($this->bankAccount->account_title ? ' – ' . $this->bankAccount->account_title : ''));
+        }
+        return null;
     }
 }

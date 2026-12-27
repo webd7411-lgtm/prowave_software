@@ -403,7 +403,7 @@
                             @else
                                 <span class="badge" style="background:{{ $statusColors[$lead->status]??'#6c757d' }}">{{ $statuses->firstWhere('slug',$lead->status)?->name ?? ucwords(str_replace('_',' ',$lead->status)) }}</span>
                             @endcan
-                            @if(in_array($lead->status, ['meeting_scheduled', 'call_again']))
+                            @if(in_array($lead->status, ['meeting_scheduled', 'call_again', 'call-again']))
                                 @php
                                     $fu = $lead->followups->firstWhere('status', 'scheduled') ?? $lead->followups->first();
                                 @endphp
@@ -494,7 +494,7 @@
                                     @else
                                         <span class="badge" style="background:{{ $statusColors[$lead->status]??'#6c757d' }}">{{ $statuses->firstWhere('slug',$lead->status)?->name ?? ucwords(str_replace('_',' ',$lead->status)) }}</span>
                                     @endcan
-                                    @if(in_array($lead->status, ['meeting_scheduled', 'call_again']))
+                                    @if(in_array($lead->status, ['meeting_scheduled', 'call_again', 'call-again']))
                                         @php
                                             $fu = $lead->followups->firstWhere('status', 'scheduled') ?? $lead->followups->first();
                                         @endphp
@@ -989,18 +989,20 @@ var bindStatusDropdowns;
                 var newStatus = this.value;
                 var prevStatus = this.dataset.originalValue || '';
 
-                if (newStatus === 'meeting_scheduled' || newStatus === 'call_again') {
+                if (newStatus === 'meeting_scheduled' || newStatus === 'call_again' || newStatus === 'call-again') {
                     pendingLeadId = leadId;
                     pendingSelect = this;
                     pendingOriginalValue = prevStatus;
                     pendingNewStatus = newStatus;
 
-                    var isCall = newStatus === 'call_again';
+                    var isCall = newStatus === 'call_again' || newStatus === 'call-again';
                     document.getElementById('scheduleModalTitleText').textContent = isCall ? 'Schedule Call Again' : 'Schedule Meeting';
                     document.getElementById('scheduleModalBtnText').textContent = isCall ? 'Schedule Call' : 'Schedule Meeting';
                     document.getElementById('scheduleModalIcon').className = isCall ? 'bi bi-telephone-outbound text-warning me-2' : 'bi bi-calendar-event text-success me-2';
 
-                    var name = this.closest('tr') ? this.closest('tr').querySelector('a').textContent.trim() : (this.closest('.card-body') ? this.closest('.card-body').querySelector('.fw-600').textContent.trim() : 'this lead');
+                    var rowOrCard = this.closest('tr') || this.closest('.lead-card-mobile');
+                    var linkEl = rowOrCard ? rowOrCard.querySelector('a') : null;
+                    var name = linkEl ? linkEl.textContent.trim() : 'this lead';
                     document.getElementById('meetingLeadName').textContent = name;
                     document.getElementById('meetingFollowUpDate').value = '';
                     document.getElementById('meetingFollowUpTime').value = '';

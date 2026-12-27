@@ -79,7 +79,7 @@ class CrmDashboardController extends Controller
         // "Contacted" count: leads with status 'contacted', 'call_again', 'meeting_scheduled', 'proposal_sent' or stage 'contacted'
         $contactedLeads = (clone $leadQuery)
             ->where(function ($q) {
-                $q->whereIn('status', ['contacted', 'call_again', 'meeting_scheduled', 'proposal_sent'])
+                $q->whereIn('status', ['contacted', 'call_again', 'call-again', 'meeting_scheduled', 'proposal_sent'])
                   ->orWhere('stage', 'contacted');
             })->count();
 

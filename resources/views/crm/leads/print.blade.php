@@ -162,8 +162,8 @@
                 <td>{{ $lead->address ? Str::limit($lead->address, 38) : '—' }}</td>
                 <td>{{ $lead->owner?->name ?? 'Unassigned' }}</td>
                 <td>
-                    <span class="status-text">{{ ucwords(str_replace('_', ' ', $lead->status)) }}</span>
-                    @if(in_array($lead->status, ['meeting_scheduled', 'call_again']) && $lead->relationLoaded('followups'))
+                    <span class="status-text">{{ ucwords(str_replace(['_', '-'], ' ', $lead->status)) }}</span>
+                    @if(in_array($lead->status, ['meeting_scheduled', 'call_again', 'call-again']) && $lead->relationLoaded('followups'))
                         @php
                             $fu = $lead->followups->firstWhere('status', 'scheduled') ?? $lead->followups->first();
                         @endphp

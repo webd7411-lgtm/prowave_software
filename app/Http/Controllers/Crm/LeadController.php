@@ -262,7 +262,7 @@ class LeadController extends Controller
     {
         $rules = ['status' => 'required|string|in:' . implode(',', $this->statusSlugs())];
 
-        if (in_array($request->status, ['meeting_scheduled', 'call_again'])) {
+        if ($this->isScheduleStatus($request->status)) {
             $rules['follow_up_date'] = 'required|date';
             $rules['follow_up_time'] = 'nullable';
         }
@@ -291,7 +291,7 @@ class LeadController extends Controller
             $converted = true;
         }
 
-        if (in_array($status, ['meeting_scheduled', 'call_again']) && $request->filled('follow_up_date')) {
+        if ($this->isScheduleStatus($status) && $request->filled('follow_up_date')) {
             if ($status === 'meeting_scheduled') {
                 $this->scheduleMeeting($lead, $request->follow_up_date, $request->follow_up_time);
             } else {
@@ -299,10 +299,10 @@ class LeadController extends Controller
             }
         }
 
-        $msg = match ($status) {
-            'meeting_scheduled' => 'Meeting scheduled successfully.',
-            'call_again' => 'Call scheduled successfully.',
-            'won', 'converted' => $converted ? 'Status updated & Lead converted to Client successfully.' : 'Status updated successfully.',
+        $msg = match (true) {
+            $status === 'meeting_scheduled' => 'Meeting scheduled successfully.',
+            $this->isCallAgainStatus($status) => 'Call scheduled successfully.',
+            in_array($status, ['won', 'converted'], true) => $converted ? 'Status updated & Lead converted to Client successfully.' : 'Status updated successfully.',
             default => 'Status updated successfully.',
         };
 
@@ -877,9 +877,19 @@ class LeadController extends Controller
     private function applyFollowupFilter($query)
     {
         return $query->where(function ($q) {
-            $q->whereIn('status', ['followup', 'meeting_scheduled', 'call_again'])
+            $q->whereIn('status', ['followup', 'meeting_scheduled', 'call_again', 'call-again'])
                 ->orWhereHas('followups', fn ($fq) => $fq->where('status', 'scheduled'));
         });
+    }
+
+    private function isCallAgainStatus(string $status): bool
+    {
+        return in_array($status, ['call_again', 'call-again'], true);
+    }
+
+    private function isScheduleStatus(string $status): bool
+    {
+        return $status === 'meeting_scheduled' || $this->isCallAgainStatus($status);
     }
 
     private function statuses(): array
@@ -907,7 +917,7 @@ class LeadController extends Controller
             'proposal_sent' => 'proposal',
             'converted' => 'won',
             'meeting_scheduled' => 'meeting',
-            'call_again' => 'contacted',
+            'call_again', 'call-again' => 'contacted',
             default => $status,
         };
     }

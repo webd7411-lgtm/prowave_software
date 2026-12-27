@@ -183,7 +183,7 @@
                                 <input type="number" step="0.01" min="0" name="budget" class="form-control" value="{{ old('budget', $project->budget) }}">
                             </div>
                             <div class="col-6">
-                                <label class="form-label fw-semibold fs-sm">Est. Hours</label>
+                                <label class="form-label fw-semibold fs-sm">Est. Days</label>
                                 <input type="number" step="0.5" min="0" name="estimated_hours" class="form-control" value="{{ old('estimated_hours', $project->estimated_hours) }}">
                             </div>
                         </div>

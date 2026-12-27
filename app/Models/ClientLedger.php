@@ -53,12 +53,63 @@ class ClientLedger extends Model
 
     public static function syncProjectBudgets($clientId = null): void
     {
-        // Delete all project_budget ledger entries to prevent double counting with invoices
-        $deleteQuery = static::where('type', 'project_budget');
+        $projectsQuery = Project::whereNotNull('client_id');
         if ($clientId) {
-            $deleteQuery->where('client_id', $clientId);
+            $projectsQuery->where('client_id', $clientId);
         }
-        $deleteQuery->delete();
+        $projects = $projectsQuery->get();
+
+        $activeProjectIds = [];
+        $affectedClients = [];
+
+        foreach ($projects as $project) {
+            $affectedClients[$project->client_id] = true;
+            $hasInvoice = Invoice::where('project_id', $project->id)->exists();
+
+            if ((float) $project->budget > 0 && ! $hasInvoice) {
+                $activeProjectIds[] = $project->id;
+                $txDate = $project->start_date ?? $project->created_at ?? now();
+
+                $existing = static::where('type', 'project_budget')
+                    ->where('source_type', Project::class)
+                    ->where('source_id', $project->id)
+                    ->first();
+
+                if ($existing) {
+                    $existing->update([
+                        'client_id' => $project->client_id,
+                        'transaction_date' => $txDate,
+                        'reference' => $project->project_code,
+                        'description' => 'Project Budget: ' . $project->name,
+                        'debit' => (float) $project->budget,
+                        'credit' => 0,
+                    ]);
+                } else {
+                    static::create([
+                        'client_id' => $project->client_id,
+                        'transaction_date' => $txDate,
+                        'reference' => $project->project_code,
+                        'type' => 'project_budget',
+                        'description' => 'Project Budget: ' . $project->name,
+                        'debit' => (float) $project->budget,
+                        'credit' => 0,
+                        'balance' => 0,
+                        'source_type' => Project::class,
+                        'source_id' => $project->id,
+                    ]);
+                }
+            }
+        }
+
+        // Remove project_budget entries for invoiced, zero-budget, or deleted projects
+        $cleanupQuery = static::where('type', 'project_budget');
+        if ($clientId) {
+            $cleanupQuery->where('client_id', $clientId);
+        }
+        if (! empty($activeProjectIds)) {
+            $cleanupQuery->whereNotIn('source_id', $activeProjectIds);
+        }
+        $cleanupQuery->delete();
 
         // Auto-link any payments created for a client without project_id to their project
         $unassignedPaymentsQuery = Payment::whereNull('project_id')->whereNotNull('client_id');
@@ -72,7 +123,10 @@ class ClientLedger extends Model
             }
         }
 
-        $clientIds = $clientId ? [$clientId] : static::pluck('client_id')->unique();
+        $clientIds = $clientId
+            ? [$clientId]
+            : collect(array_keys($affectedClients))->merge(static::pluck('client_id'))->unique()->filter();
+
         foreach ($clientIds as $cId) {
             if ($cId) {
                 static::recalculate($cId);

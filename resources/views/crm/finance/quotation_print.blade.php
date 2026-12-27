@@ -24,18 +24,20 @@
         }
         /* Header Band */
         .qtn-header {
-            background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
-            color: #fff;
-            padding: 2rem 2.5rem 1.5rem;
+            background: linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%);
+            color: #1e293b;
+            border-bottom: 2px solid #93c5fd;
+            padding: 1.5rem 2.5rem;
             display: flex;
             justify-content: space-between;
-            align-items: flex-start;
+            align-items: center;
             gap: 1rem;
         }
-        .company-name {
-            font-size: 1.4rem;
-            font-weight: 800;
-            letter-spacing: -0.3px;
+        .company-logo {
+            height: 95px;
+            width: auto;
+            display: block;
+            object-fit: contain;
         }
         .qtn-label {
             font-size: 0.7rem;
@@ -231,10 +233,12 @@
     {{-- Header --}}
     <div class="qtn-header">
         <div>
-            <div class="company-name">{{ setting('general.company_name', 'Prowave Technologies') }}</div>
-            <div style="opacity:0.7; font-size:0.82rem; margin-top:0.25rem;">{{ setting('general.company_address', '') }}</div>
+            <img src="{{ asset('images/logo-transparent.png') }}?v={{ @filemtime(public_path('images/logo-transparent.png')) }}" alt="{{ setting('general.company_name', 'Prowave Technologies') }}" class="company-logo">
+            @if(setting('general.company_address'))
+                <div style="opacity:0.75; font-size:0.82rem; margin-top:0.35rem;">{{ setting('general.company_address') }}</div>
+            @endif
             @if(setting('general.company_phone'))
-                <div style="opacity:0.7; font-size:0.82rem;">{{ setting('general.company_phone') }}</div>
+                <div style="opacity:0.75; font-size:0.82rem;">{{ setting('general.company_phone') }}</div>
             @endif
         </div>
         <div class="text-end">
@@ -273,6 +277,7 @@
     <div class="parties">
         <div class="party-box">
             <div class="party-title">From</div>
+            <div class="party-name">Muhammad Waleed</div>
             <div class="party-name">{{ setting('general.company_name', 'Prowave Technologies') }}</div>
             @if(setting('general.company_email'))
                 <div class="party-detail">{{ setting('general.company_email') }}</div>

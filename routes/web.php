@@ -428,6 +428,7 @@ Route::get('/leads/{lead}', [LeadController::class, 'show'])->name('leads.show')
         Route::delete('/invoices/{invoice}', [FinanceController::class, 'destroyInvoice'])->middleware('permission:invoices.delete')->name('invoices.destroy');
         Route::get('/payments', [FinanceController::class, 'payments'])->middleware('permission:payments.view')->name('payments.index');
         Route::post('/payments', [FinanceController::class, 'storePayment'])->middleware('permission:payments.create')->name('payments.store');
+        Route::get('/payments/client-ledger/{client}', [FinanceController::class, 'clientLedgerData'])->middleware('permission:payments.view')->name('payments.client-ledger');
     });
 
     Route::prefix('projects')->name('projects.')->group(function () {

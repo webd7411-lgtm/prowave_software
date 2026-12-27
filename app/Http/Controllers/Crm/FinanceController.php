@@ -3,9 +3,10 @@
 namespace App\Http\Controllers\Crm;
 
 use App\Http\Controllers\Controller;
-use App\Models\{Client, ClientLedger, Invoice, Payment, Quotation, QuotationItem, User};
-use App\Services\NotificationService;
+use App\Models\{BankAccount, CashAccount, Client, ClientLedger, Invoice, Payment, Quotation, QuotationItem, User};
+use App\Services\{FinanceService, NotificationService};
 use Illuminate\Http\{Request, RedirectResponse};
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class FinanceController extends Controller
@@ -388,10 +389,12 @@ class FinanceController extends Controller
         $this->authorize('payments.view');
 
         return view('crm.finance.payments', [
-            'records' => Payment::with(['client', 'invoice', 'project'])->latest()->paginate(20),
+            'records' => Payment::with(['client', 'invoice', 'project', 'cashAccount', 'bankAccount'])->latest()->paginate(20),
             'clients' => Client::with('projects')->orderBy('company_name')->get(),
             'invoices' => Invoice::whereColumn('paid_amount', '<', 'total')->with('client')->orderByDesc('id')->get(),
             'projects' => \App\Models\Project::orderBy('name')->get(),
+            'cashAccounts' => CashAccount::where('is_active', true)->orderBy('name')->get(),
+            'bankAccounts' => BankAccount::where('status', 'active')->orderBy('bank_name')->get(),
         ]);
     }
 
@@ -402,11 +405,59 @@ class FinanceController extends Controller
             'project_id' => 'nullable|exists:projects,id',
             'invoice_id' => 'nullable|exists:invoices,id',
             'payment_date' => 'required|date',
-            'amount' => 'required|numeric|min:0.01',
-            'method' => 'required|in:cash,bank_transfer,jazzcash,easypaisa,card,cheque,other',
-            'reference_number' => 'nullable|string|max:255',
+            'splits' => 'required|array|min:1',
+            'splits.*.amount' => 'required|numeric|min:0.01',
+            'splits.*.method' => 'required|in:cash,bank_transfer,jazzcash,easypaisa,card,cheque,other',
+            'splits.*.account_selection' => 'nullable|string|max:50',
+            'splits.*.reference_number' => 'nullable|string|max:255',
             'notes' => 'nullable|string|max:3000',
         ]);
+
+        $resolvedSplits = [];
+        $totalAmount = 0.0;
+
+        foreach ($d['splits'] as $index => $split) {
+            $amt = round((float) $split['amount'], 2);
+            $totalAmount += $amt;
+
+            $accountType = null;
+            $cashAccountId = null;
+            $bankAccountId = null;
+            $accountSelection = trim((string) ($split['account_selection'] ?? ''));
+
+            if ($accountSelection !== '') {
+                if (preg_match('/^(cash|bank):(\d+)$/', $accountSelection, $matches)) {
+                    $accountType = $matches[1];
+                    $accId = (int) $matches[2];
+                    $exists = $accountType === 'cash'
+                        ? CashAccount::where('id', $accId)->exists()
+                        : BankAccount::where('id', $accId)->exists();
+
+                    if (! $exists) {
+                        return back()->withInput()->withErrors(["splits.{$index}.account_selection" => 'Selected account does not exist.']);
+                    }
+
+                    if ($accountType === 'cash') {
+                        $cashAccountId = $accId;
+                    } else {
+                        $bankAccountId = $accId;
+                    }
+                } else {
+                    return back()->withInput()->withErrors(["splits.{$index}.account_selection" => 'Invalid account selection.']);
+                }
+            }
+
+            $resolvedSplits[] = [
+                'amount' => $amt,
+                'method' => $split['method'],
+                'account_type' => $accountType,
+                'cash_account_id' => $cashAccountId,
+                'bank_account_id' => $bankAccountId,
+                'reference_number' => $split['reference_number'] ?? null,
+            ];
+        }
+
+        $totalAmount = round($totalAmount, 2);
 
         if (!empty($d['invoice_id'])) {
             $invoice = Invoice::findOrFail($d['invoice_id']);
@@ -416,72 +467,117 @@ class FinanceController extends Controller
                 return back()
                     ->withInput()
                     ->withErrors([
-                        'amount' => "Invoice {$invoice->invoice_number} is already fully paid."
+                        'splits.0.amount' => "Invoice {$invoice->invoice_number} is already fully paid."
                     ]);
             }
 
-            if (round((float) $d['amount'], 2) > $remainingBalance) {
+            if ($totalAmount > $remainingBalance) {
                 return back()
                     ->withInput()
                     ->withErrors([
-                        'amount' => "Payment amount (" . number_format($d['amount'], 2) . " PKR) cannot exceed the remaining invoice balance of " . number_format($remainingBalance, 2) . " PKR."
+                        'splits.0.amount' => "Total payment amount (" . number_format($totalAmount, 2) . " PKR) cannot exceed the remaining invoice balance of " . number_format($remainingBalance, 2) . " PKR."
                     ]);
             }
         }
 
-        if (empty($d['project_id']) && !empty($d['client_id'])) {
+        $projectId = $d['project_id'] ?? null;
+        if (empty($projectId) && !empty($d['client_id'])) {
             $clientProjects = \App\Models\Project::where('client_id', $d['client_id'])->get();
             if ($clientProjects->count() === 1) {
-                $d['project_id'] = $clientProjects->first()->id;
+                $projectId = $clientProjects->first()->id;
             }
         }
 
-        $p = Payment::create($d + [
-            'payment_number' => 'PAY-' . now()->format('ymdHis'),
-            'created_by' => auth()->id(),
-        ]);
+        $payments = DB::transaction(function () use ($d, $resolvedSplits, $projectId) {
+            $created = [];
+            $baseNumber = 'PAY-' . now()->format('ymdHis');
+            $splitCount = count($resolvedSplits);
 
-        if ($p->invoice) {
-            $p->invoice->increment('paid_amount', $p->amount);
-            $p->invoice->update([
-                'status' => $p->invoice->balance() <= 0 ? 'paid' : 'partially_paid',
-            ]);
-        }
+            foreach ($resolvedSplits as $idx => $split) {
+                $paymentNumber = $splitCount > 1 ? $baseNumber . '-' . ($idx + 1) : $baseNumber;
 
-        ClientLedger::syncProjectBudgets($p->client_id);
+                $p = Payment::create([
+                    'payment_number' => $paymentNumber,
+                    'client_id' => $d['client_id'],
+                    'project_id' => $projectId,
+                    'invoice_id' => $d['invoice_id'] ?? null,
+                    'payment_date' => $d['payment_date'],
+                    'amount' => $split['amount'],
+                    'method' => $split['method'],
+                    'account_type' => $split['account_type'],
+                    'cash_account_id' => $split['cash_account_id'],
+                    'bank_account_id' => $split['bank_account_id'],
+                    'reference_number' => $split['reference_number'],
+                    'notes' => $d['notes'] ?? null,
+                    'created_by' => auth()->id(),
+                ]);
 
-        ClientLedger::create([
-            'client_id' => $p->client_id,
-            'transaction_date' => $p->payment_date,
-            'reference' => $p->payment_number,
-            'type' => 'payment',
-            'description' => 'Payment received' . ($p->project ? ' for ' . $p->project->name : ''),
-            'debit' => 0,
-            'credit' => $p->amount,
-            'balance' => 0,
-            'source_type' => Payment::class,
-            'source_id' => $p->id,
-            'created_by' => auth()->id(),
-        ]);
+                if ($p->invoice) {
+                    $p->invoice->increment('paid_amount', $p->amount);
+                    $p->invoice->refresh();
+                    $p->invoice->update([
+                        'status' => $p->invoice->balance() <= 0 ? 'paid' : 'partially_paid',
+                    ]);
+                }
 
-        ClientLedger::recalculate($p->client_id);
+                $methodLabel = ucwords(str_replace('_', ' ', $p->method));
+                ClientLedger::create([
+                    'client_id' => $p->client_id,
+                    'transaction_date' => $p->payment_date,
+                    'reference' => $p->payment_number,
+                    'type' => 'payment',
+                    'description' => 'Payment received (' . $methodLabel . ')' . ($p->project ? ' for ' . $p->project->name : ''),
+                    'debit' => 0,
+                    'credit' => $p->amount,
+                    'balance' => 0,
+                    'source_type' => Payment::class,
+                    'source_id' => $p->id,
+                    'created_by' => auth()->id(),
+                ]);
 
+                $accountId = $p->account_type === 'cash' ? $p->cash_account_id : $p->bank_account_id;
+                if ($p->account_type && $accountId) {
+                    app(FinanceService::class)->recordCredit(
+                        $p->account_type,
+                        $accountId,
+                        (float) $p->amount,
+                        $p->payment_number,
+                        'Client payment from ' . $p->client->company_name . ($p->invoice ? ' (' . $p->invoice->invoice_number . ')' : ''),
+                        $p->payment_date->toDateString(),
+                        $p
+                    );
+                }
+
+                $created[] = $p;
+            }
+
+            ClientLedger::syncProjectBudgets($d['client_id']);
+            ClientLedger::recalculate($d['client_id']);
+
+            return $created;
+        });
+
+        $firstPayment = $payments[0];
         $ns = app(NotificationService::class);
-        $ns->sendToPermission('invoices.view', 'Payment received', $p->client->company_name . ' paid ' . $p->amount, [
+        $ns->sendToPermission('invoices.view', 'Payment received', $firstPayment->client->company_name . ' paid ' . number_format($totalAmount, 2), [
             'category' => 'payment',
             'url' => route('crm.payments.index'),
             'color' => 'success',
         ]);
 
-        if ($p->invoice?->created_by) {
-            $ns->send(User::find($p->invoice->created_by), 'Payment received on invoice ' . $p->invoice->invoice_number, $p->client->company_name . ' paid ' . $p->amount, [
+        if ($firstPayment->invoice?->created_by) {
+            $ns->send(User::find($firstPayment->invoice->created_by), 'Payment received on invoice ' . $firstPayment->invoice->invoice_number, $firstPayment->client->company_name . ' paid ' . number_format($totalAmount, 2), [
                 'category' => 'payment',
                 'url' => route('crm.payments.index'),
                 'color' => 'success',
             ]);
         }
 
-        return back()->with('toast', ['type' => 'success', 'message' => 'Payment recorded and receipt reference generated.']);
+        $msg = count($payments) > 1
+            ? count($payments) . ' split payments recorded (' . number_format($totalAmount, 2) . ' PKR total).'
+            : 'Payment recorded and receipt reference generated.';
+
+        return back()->with('toast', ['type' => 'success', 'message' => $msg]);
     }
 
     public function ledger(Client $client): View
@@ -491,6 +587,33 @@ class FinanceController extends Controller
         return view('crm.clients.ledger', [
             'client' => $client,
             'entries' => $client->ledger()->paginate(30),
+        ]);
+    }
+
+    public function clientLedgerData(Client $client): \Illuminate\Http\JsonResponse
+    {
+        $this->authorize('payments.view');
+        ClientLedger::syncProjectBudgets($client->id);
+
+        $entries = $client->ledger()
+            ->take(25)
+            ->get()
+            ->map(fn ($e) => [
+                'date' => $e->transaction_date ? $e->transaction_date->format('M d, Y') : '—',
+                'reference' => $e->reference ?: '—',
+                'description' => $e->description ?: '—',
+                'debit' => (float) $e->debit,
+                'credit' => (float) $e->credit,
+                'balance' => (float) $e->balance,
+            ]);
+
+        return response()->json([
+            'client_name' => $client->company_name,
+            'total_debit' => (float) $client->ledger()->sum('debit'),
+            'total_credit' => (float) $client->ledger()->sum('credit'),
+            'outstanding' => (float) $client->outstanding(),
+            'ledger_url' => route('crm.clients.ledger', $client),
+            'entries' => $entries,
         ]);
     }
 }

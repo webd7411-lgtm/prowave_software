@@ -220,8 +220,8 @@
                                 <span class="fw-semibold text-dark">{{ $project->manager?->name ?? 'Unassigned' }}</span>
                             </div>
                             <div class="d-flex justify-content-between py-2 border-bottom">
-                                <span class="text-muted">Estimated Hours</span>
-                                <span class="fw-semibold text-dark">{{ number_format($project->estimated_hours, 1) }} hrs</span>
+                                <span class="text-muted">Estimated Days</span>
+                                <span class="fw-semibold text-dark">{{ number_format($project->estimated_hours, 1) }} days</span>
                             </div>
                             <div class="d-flex justify-content-between py-2 border-bottom">
                                 <span class="text-muted">Actual Tracked</span>
